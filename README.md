@@ -8,10 +8,6 @@ Era stores the artifacts of agent work as versioned knowledge, skills and tool c
 
 ## Quick start
 
-**Day-one patch 0.1.1** improves installation, dependency packaging and diagnostics. [See all changes since 0.1](docs/en/CHANGELOG.md).
-
-**Already running 0.1?** Keep its original build, database and profile together. The installer creates a new owner and does not migrate existing profiles. Try 0.1.1 with a separate database and new directories.
-
 [Русская инструкция](docs/ru/INSTALL.md) · [Changelog](docs/en/CHANGELOG.md) · [Platform requirements](docs/en/platforms.md) · [Existing owner](docs/en/getting-started.md#existing-owner)
 
 Use 64-bit CPython 3.12 with venv and ensurepip on Windows x64, Linux x86-64 (glibc 2.34+) or Apple Silicon (macOS 11+, native arm64). Treat targets without native verification as experimental. [Prepare PostgreSQL 16](docs/en/getting-started.md#prepare-postgresql) and install the Codex CLI for this example. No model call is needed for the checks below.

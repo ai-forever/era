@@ -1,7 +1,5 @@
 # Era 0.1.1
 
-Day-one patch for 0.1. Use a fresh database and new directories for a separate installation. Keep existing profiles on their original build. This patch does not migrate data.
-
 ## Installation and diagnostics
 
 - Added [`install.py --json`](getting-started.md#scripted-installation). An installation writes one JSON result to stdout. Cleanup warnings stay on stderr.
