@@ -1,0 +1,10 @@
+repos:
+  - repo: local
+    hooks:
+      # ruff, import-linter and mypy read pyproject.toml; check_quality.py runs them with the source checks.
+      - id: era-quality
+        name: Era static checks
+        entry: python tools/check_quality.py
+        language: system
+        pass_filenames: false
+        always_run: true

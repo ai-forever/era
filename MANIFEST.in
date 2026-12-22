@@ -1,0 +1,12 @@
+include README.md LICENSE THIRD_PARTY_NOTICES.md CONTRIBUTING.md SECURITY.md
+include install.py mlspace_backup.py mlspace_preflight.py
+recursive-include docs *.md
+recursive-include requirements *.txt *.lock *.json
+recursive-include tests *.py
+recursive-include tools *.txt *.py *.json *.jsonl
+recursive-include era_bundle *.py
+recursive-include skills *
+recursive-include .github *.yml
+include .gitignore .pre-commit-config.yaml
+global-exclude *.pyc
+prune build

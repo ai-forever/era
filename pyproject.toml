@@ -1,0 +1,115 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "era-terminal"
+description = "Collective agent experience for terminal hosts"
+requires-python = ">=3.12,<3.13"
+readme = "README.md"
+license = "MIT"
+dynamic = ["version", "dependencies"]
+
+[project.scripts]
+era-terminal = "era.hosts.terminal_cli:main"
+era-desktop = "era.hosts.desktop_session:main"
+era-codex-hook = "era.hosts.terminal_codex_hooks:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["era", "era.*", "tests*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+era = ["py.typed"]
+# Alembic drives these by filesystem path (script_location), not by Python
+# import, but they must still ship inside the installed wheel.
+"era.storage.migrations" = ["alembic.ini", "script.py.mako"]
+
+[tool.setuptools.dynamic]
+version = {attr = "era._version.__version__"}
+dependencies = {file = ["requirements/runtime.lock"]}
+
+[tool.ruff]
+extend-exclude = ["build","dist","wheel-cache"]
+target-version = "py312"
+line-length = 160
+src = ["src", "tools", "era_bundle", "bundle"]
+
+[tool.ruff.lint]
+select = [
+    "F",      # pyflakes
+    "E",      # pycodestyle errors
+    "W",      # pycodestyle warnings
+    "B",      # flake8-bugbear
+    "PLE",    # pylint errors
+    "PGH",    # pygrep-hooks
+    "T10",    # debugger calls
+    "YTT",    # sys.version misuse
+    "EXE",    # shebangs
+    "ASYNC",  # async pitfalls
+    "LOG",    # logging misuse
+    "G",      # logging format strings
+]
+# Existing findings that are not fixed yet. Remove a code once the tree is clean for it.
+ignore = [
+    "E402", "E501", "E731",
+    "B007", "B010", "B023", "B904", "B905",
+]
+
+[tool.mypy]
+python_version = "3.12"
+follow_imports = "normal"
+warn_unused_ignores = true
+warn_redundant_casts = true
+disallow_untyped_defs = true
+check_untyped_defs = true
+mypy_path = ["src"]
+files = [
+    "src/era",
+    "tools/access_boundaries.py",
+    "tools/check_all_types.py",
+    "tools/contracts_check.py",
+    "tools/import_graph.py",
+    "tools/source_inventory.py",
+    "tools/release_guard.py",
+]
+
+[tool.importlinter]
+root_package = "era"
+
+# Each layer may import itself, the layers listed in its comment and era._version.
+[[tool.importlinter.contracts]]
+name = "foundation imports no other layer"
+type = "forbidden"
+source_modules = ["era.foundation"]
+forbidden_modules = ["era.storage", "era.models", "era.core", "era.experience", "era.retrieval", "era.hosts", "era.cli"]
+
+[[tool.importlinter.contracts]]
+name = "storage imports only foundation"
+type = "forbidden"
+source_modules = ["era.storage"]
+forbidden_modules = ["era.models", "era.core", "era.experience", "era.retrieval", "era.hosts", "era.cli"]
+
+[[tool.importlinter.contracts]]
+name = "core imports only foundation"
+type = "forbidden"
+source_modules = ["era.core"]
+forbidden_modules = ["era.storage", "era.models", "era.experience", "era.retrieval", "era.hosts", "era.cli"]
+
+[[tool.importlinter.contracts]]
+name = "models import only foundation and storage"
+type = "forbidden"
+source_modules = ["era.models"]
+forbidden_modules = ["era.core", "era.experience", "era.retrieval", "era.hosts", "era.cli"]
+
+[[tool.importlinter.contracts]]
+name = "experience and retrieval import only foundation, storage, models and core"
+type = "forbidden"
+source_modules = ["era.experience", "era.retrieval"]
+forbidden_modules = ["era.hosts", "era.cli"]
+
+[[tool.importlinter.contracts]]
+name = "experience and retrieval are independent"
+type = "independence"
+modules = ["era.experience", "era.retrieval"]
