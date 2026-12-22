@@ -1,6 +1,6 @@
 """Check a built bundle against the checkout it came from.
 
-    python tools/release/compare.py dist/era-<version> [--platform PLATFORM] [--wheelhouse REFERENCE_ROOT]
+    python tools/release/compare.py ../era-builds/dist/era-<version> [--platform PLATFORM] [--wheelhouse REFERENCE_ROOT]
 
 Everything except the manifest is compared: shipped files byte for byte, the built wheel against
 src/era, and the downloaded dependency wheels against requirements/wheels.json (the committed

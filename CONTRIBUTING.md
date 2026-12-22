@@ -7,10 +7,10 @@ Use a clean source checkout and an activated, separate **CPython 3.12** environm
 ```sh
 python -m pip install -r requirements/dev.txt -e .
 python tools/check_quality.py
-python -m pytest -q tests/test_release_guard.py tests/test_beta_release.py
+python -m pytest -q tests/test_release_guard.py tests/test_beta_release.py tests/test_installer_options.py tests/test_shared_experience.py
 ```
 
-This small test set needs no database or model. The quality command runs Ruff, import-linter, and mypy for the entire package on Linux and Windows targets. Apply `python -m ruff format` before submitting changes. Preserve the layer contracts in `pyproject.toml` and add tests for new behavior. New modules under `src/era` are included automatically. Run `python tools/check_all_types.py` to check both targets.
+The quick run needs no database or model. The two-session integration case skips until the full run below enables isolated storage tests. The quality command runs Ruff, import-linter, and mypy for the entire package on Linux and Windows targets. Apply `python -m ruff format` before submitting changes. Preserve the layer contracts in `pyproject.toml` and add tests for new behavior. New modules under `src/era` are included automatically. Run `python tools/check_all_types.py` to check both targets.
 
 ## 2. Full integration from source
 

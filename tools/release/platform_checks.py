@@ -1,12 +1,13 @@
 """Tests for the platform-only release bundles built by tools/release.
 
 The build runs pip against PyPI and needs setuptools, so these tests never run it:
-the wheelhouse filter is checked directly, and already built bundles in dist/ are
+the wheelhouse filter is checked directly, and already built bundles in the output directory are
 checked for their dependency wheels after the universal and three platform builds.
 """
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import subprocess
@@ -45,8 +46,8 @@ compare = _load("compare")
 
 
 def _built(platform: str | None) -> Path:
-    """The built bundle in dist/ for a platform, or the universal one when platform is None."""
-    return PROJECT_ROOT / "dist" / build.stage_name(build.VERSION, platform)
+    """The built bundle in the output directory for a platform, or the universal one when platform is None."""
+    return build.DEFAULT_OUT / build.stage_name(build.VERSION, platform)
 
 
 def test_every_platform_has_its_own_route() -> None:
@@ -99,6 +100,45 @@ def test_platform_build_names_and_manifest() -> None:
         assert build.stage_name("1.2.3", platform) == f"era-1.2.3-{platform}"
 
 
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_download_plan_matches_inventory(platform, monkeypatch, tmp_path):
+    requested = []
+
+    def capture(requirements, destination, flags):
+        requested.extend(pin.partition("==")[0].lower().replace("-", "_") for pin in requirements)
+
+    monkeypatch.setattr(wheelhouse, "download", capture)
+    wheelhouse.runtime_wheels(RUNTIME_LOCK, tmp_path, platform)
+    expected = wheelhouse.missing_locked(tmp_path, RUNTIME_LOCK.with_name("wheels.json"), platform)
+    assert sorted(requested) == sorted(name.partition("-")[0].lower() for name in expected)
+    assert "tzdata" in requested
+    assert ("pywin32" in requested) == (platform == "windows-x64")
+
+
+def test_shared_cache_refills_missing_pure_wheel(tmp_path, monkeypatch):
+    cache = tmp_path / "cache"
+    wheels = cache / "dependencies"
+    wheels.mkdir(parents=True)
+    name = "tzdata-2026.6-py2.py3-none-any.whl"
+
+    digest = hashlib.sha256(b"").hexdigest()
+    monkeypatch.setattr(build.wheelhouse, "locked_hashes", lambda path: {name: digest})
+    downloads = []
+
+    def fetch(lock, destination, platform):
+        downloads.append(platform)
+        (destination / name).touch()
+
+    monkeypatch.setattr(build.wheelhouse, "runtime_wheels", fetch)
+    for index, target in enumerate(("linux-x86_64", "macos-arm64", "linux-x86_64")):
+        if index == 2:
+            (wheels / name).unlink()
+        stage = tmp_path / str(index)
+        build.fetch_wheelhouses(stage, cache, target)
+        assert (stage / "dependencies" / name).is_file()
+    assert downloads == ["linux-x86_64", "linux-x86_64"]
+
+
 def test_lock_has_a_windows_only_pin() -> None:
     """pywin32 is pinned for Windows alone, so it must never reach the other platform bundles."""
     pins = wheelhouse.pins(RUNTIME_LOCK)
@@ -111,7 +151,7 @@ def test_lock_has_a_windows_only_pin() -> None:
 @pytest.mark.parametrize("platform", PLATFORMS)
 def test_built_platform_bundle_ships_only_its_own_wheels(platform: str) -> None:
     bundle = _built(platform)
-    assert (bundle / "dependencies").is_dir(), f"no built {platform} bundle in dist/"
+    assert (bundle / "dependencies").is_dir(), f"missing {platform} bundle at {bundle}"
     assert compare.bundle_platform(bundle) == platform
     wheels = [path.name for path in (bundle / "dependencies").glob("*.whl")]
     assert wheels
@@ -122,7 +162,7 @@ def test_built_platform_bundle_ships_only_its_own_wheels(platform: str) -> None:
 
 def test_built_universal_bundle_carries_every_platform() -> None:
     bundle = _built(None)
-    assert (bundle / "dependencies").is_dir(), "no built universal bundle in dist/"
+    assert (bundle / "dependencies").is_dir(), f"missing universal bundle at {bundle}"
     assert compare.bundle_platform(bundle) is None
     wheels = [path.name for path in (bundle / "dependencies").glob("*.whl")]
     for platform in PLATFORMS:
@@ -145,7 +185,7 @@ def test_installer_rejects_a_platform_bundle_on_the_wrong_host(platform: str) ->
     """A platform bundle only ships that platform's wheels; installing it elsewhere must
     fail here, with a clear reason, rather than deep inside a later `pip install`."""
     bundle = _built(platform)
-    assert (bundle / "BUNDLE_CONTENTS.json").is_file(), f"no built {platform} bundle in dist/"
+    assert (bundle / "BUNDLE_CONTENTS.json").is_file(), f"missing {platform} bundle at {bundle}"
     sys.path.insert(0, str(PROJECT_ROOT))
     from era_bundle import integrity
 
@@ -160,7 +200,7 @@ def test_installer_rejects_a_platform_bundle_on_the_wrong_host(platform: str) ->
 
 def test_installer_accepts_a_universal_bundle_on_any_host() -> None:
     bundle = _built(None)
-    assert (bundle / "BUNDLE_CONTENTS.json").is_file(), "no built universal bundle in dist/"
+    assert (bundle / "BUNDLE_CONTENTS.json").is_file(), f"missing universal bundle at {bundle}"
     sys.path.insert(0, str(PROJECT_ROOT))
     from era_bundle import integrity
 
@@ -168,22 +208,13 @@ def test_installer_accepts_a_universal_bundle_on_any_host() -> None:
         integrity.verify(bundle, host=host)
 
 
-def test_compare_reports_an_unsupported_manifest_platform_cleanly() -> None:
+def test_compare_reports_an_unsupported_manifest_platform_cleanly(tmp_path) -> None:
     """A platform string tools/release don't recognise (an older bundle, a newer build tool,
     a corrupted manifest, ...) must land in the ordinary "problems" report from the actual
     `compare.py` entry point, not surface as an unhandled ValueError from wanted()/select()
     reached through locked_wheels() before lock_coverage()'s own, already-correct check."""
-    bundle = _built(PLATFORMS[0])
-    manifest = bundle / "BUNDLE_CONTENTS.json"
-    assert manifest.is_file(), f"no built {PLATFORMS[0]} bundle in dist/"
-    original = manifest.read_text(encoding="utf-8")
-    try:
-        tampered = json.loads(original)
-        tampered["platform"] = "windows-arm64"
-        manifest.write_text(json.dumps(tampered), encoding="utf-8")
-        result = subprocess.run([sys.executable, str(RELEASE_TOOLS / "compare.py"), str(bundle)], capture_output=True, text=True)
-    finally:
-        manifest.write_text(original, encoding="utf-8")
+    (tmp_path / "BUNDLE_CONTENTS.json").write_text(json.dumps({"platform": "windows-arm64"}), encoding="utf-8")
+    result = subprocess.run([sys.executable, str(RELEASE_TOOLS / "compare.py"), str(tmp_path)], capture_output=True, text=True)
     assert result.returncode == 1
     assert result.stderr == ""
     assert json.loads(result.stdout)["problems"] == ["unsupported platform: 'windows-arm64'; expected one of: " + ", ".join(wheelhouse.PLATFORMS)]

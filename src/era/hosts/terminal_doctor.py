@@ -4,12 +4,28 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+import subprocess
+import sys
 
 from ..experience.memory_readiness import inspect_memory, strict_json
 from ..foundation.runtime_io import external_path
 from .terminal_integrity import dependency_report, installed_package_integrity, package_integrity
 from .terminal_models import load_model_settings
 from .terminal_profile import CONFIG_SCHEMA, VERSION, load_config, runtime_settings_report
+
+
+def mcp_import_ready() -> bool:
+    """Check the installed MCP server without loading it into the owner process."""
+    try:
+        result = subprocess.run(
+            [sys.executable, "-I", "-B", "-c", "from mcp.server.fastmcp import FastMCP"],
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0
 
 
 def doctor(config_path: str | Path, *, package_root: str | Path | None = None, now: float | None = None) -> dict:

@@ -1,6 +1,6 @@
 """Install the built ZIP the way a user does and prove that it works on this machine.
 
-    python tools/release/e2e.py dist/era-<version>.zip [--target linux-x64|windows-x64|macos-arm64] [--work DIR]
+    python tools/release/e2e.py ../era-builds/dist/era-<version>.zip [--target linux-x64|windows-x64|macos-arm64] [--work DIR]
 
 Steps: unpack, `install.py --check`, offline installation into a new venv, then
 `doctor --offline`. Runs on Windows x64, macOS arm64 and Linux x86-64 with CPython 3.12.
@@ -65,10 +65,11 @@ def main() -> int:
     env = {**os.environ, "PYTHONUTF8": "1"}
     python = [sys.executable, "-I", "-B"]
     run(python + ["install.py", "--check"], bundle, env=env)
-    run(
+    installation = run(
         python
         + [
             "install.py",
+            "--json",
             "--venv",
             str(venv),
             "--data-root",
@@ -84,11 +85,26 @@ def main() -> int:
         ],
         bundle,
         env=env,
+        stdout=subprocess.PIPE,
+        text=True,
     )
+    if json.loads(installation.stdout)["status"] != "installed":
+        raise SystemExit("installer did not confirm installation")
     interpreter = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     report = json.loads(
         run(
-            [str(interpreter), "-I", "-B", "-m", "era.hosts.terminal_cli", "doctor", "--offline", "--config", str(memory / "owner-session.json")],
+            [
+                str(interpreter),
+                "-I",
+                "-B",
+                "-m",
+                "era.hosts.terminal_cli",
+                "doctor",
+                "--offline",
+                "--check-mcp",
+                "--config",
+                str(memory / "owner-session.json"),
+            ],
             bundle,
             env=env,
             capture_output=True,
@@ -97,6 +113,7 @@ def main() -> int:
     )
     if (
         report["status"] != "OFFLINE_VALIDATED"
+        or not report["mcp_import_ready"]
         or report["package"]["status"] != "verified"
         or not report["package"]["python_module_inventory_checked"]
         or not report["dependencies"]["verified"]

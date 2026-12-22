@@ -11,15 +11,33 @@ import platform
 import sys
 
 from .host import check_host
-from .integrity import verify
-from .offline import install_fresh, new_external
+from .integrity import MANIFEST, verify
+from .offline import InstallError, install_fresh, new_external
 from .preflight import check
 from .version import ROOT, VERSION
 
 
+class InstallerParser(argparse.ArgumentParser):
+    def error(self, message):
+        # argparse can echo an invalid value or an entire unrecognized argument.
+        prefix = message.partition(":")[0]
+        option = prefix.removeprefix("argument ")
+        label = option if option in self._option_string_actions else "arguments"
+        self.fail(f"Invalid {label}. See install.py --help.")
+
+    def fail(self, message, code=2):
+        if "--json" in sys.argv[1:]:
+            print(json.dumps({"status": "failed", "error": message}))
+            self.exit(code)
+        if code == 2:
+            super().error(message)
+        self.exit(code, f"install.py: {message}\n")
+
+
 def main():
     sys.dont_write_bytecode = True
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = InstallerParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--json", action="store_true", help="Write one installation result to stdout and suppress subprocess output")
     parser.add_argument("--check", action="store_true", help="Only verify this host, the interpreter, the bundle and (on Linux) --data-root storage")
     parser.add_argument("--venv")
     parser.add_argument("--data-root")
@@ -42,13 +60,20 @@ def main():
     if not args.check:
         missing = [flag for flag in ("venv", "data_root", "namespace") if not getattr(args, flag)]
         if missing:
-            parser.error("the following arguments are required: " + ", ".join("--" + flag.replace("_", "-") for flag in missing))
+            parser.fail("the following arguments are required: " + ", ".join("--" + flag.replace("_", "-") for flag in missing))
     try:
         route = check_host()
     except ValueError as error:
-        parser.error(str(error))
+        parser.fail(str(error))
     bundle = ROOT
-    verify(bundle, host=route)
+    if not (bundle / MANIFEST).is_file():
+        parser.fail(f"Missing {MANIFEST}. Extract the complete release ZIP or build the kit from source (see README.md, Quick start).")
+    try:
+        verify(bundle, host=route)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        if args.check and not args.json:
+            raise
+        parser.fail("Bundle verification failed. Extract a complete kit for this platform into an empty directory.", 1)
     storage = None
     if route == "linux-x86_64" and args.data_root:
         # Predates the move of `core` memory to Postgres (see docs/ru/postgres-migration.md):
@@ -57,7 +82,7 @@ def main():
         try:
             _, storage = check(args.data_root)
         except (ValueError, OSError) as exc:
-            parser.error(str(exc))
+            parser.fail(str(exc))
     if args.check:
         print(
             json.dumps(
@@ -73,16 +98,32 @@ def main():
             )
         )
         return
-    venv = new_external(args.venv, bundle)
-    data = new_external(args.data_root, bundle)
+    if not args.namespace.strip():
+        parser.fail("--namespace must contain non-whitespace characters")
+    if not 0 < args.max_output_tokens < args.context_tokens:
+        parser.fail("expected 0 < --max-output-tokens < --context-tokens")
+    for name in ("proxy_url", "proxy_env", "verifier_effort"):
+        value = getattr(args, name)
+        if value is not None and not value.strip():
+            parser.fail(f"--{name.replace('_', '-')} cannot be blank. Supply a value or omit the option.")
+    try:
+        venv = new_external(args.venv, bundle)
+        data = new_external(args.data_root, bundle)
+    except (ValueError, RuntimeError, OSError):
+        parser.fail("Choose new absolute paths outside the kit for --venv and --data-root, without linked parents.")
     if venv == data or venv.is_relative_to(data) or data.is_relative_to(venv):
-        parser.error("venv and memory root must be separate directories")
+        parser.fail("venv and memory root must be separate directories")
     if args.backend != "codex" and (not args.fa_model or not args.worker_model):
-        parser.error("Select both --fa-model and --worker-model for this backend")
+        parser.fail("Select both --fa-model and --worker-model for this backend")
     if args.codex_use_existing_login and args.backend != "codex":
-        parser.error("--codex-use-existing-login requires --backend codex")
+        parser.fail("--codex-use-existing-login requires --backend codex")
     os.umask(0o077)
-    python = install_fresh(bundle, venv, data, args)
+    try:
+        python = install_fresh(bundle, venv, data, args)
+    except InstallError as error:
+        parser.fail(str(error), 1)
+    except (OSError, ValueError):
+        parser.fail("Installation failed. Check destination paths and permissions.", 1)
     print(
         json.dumps(
             {

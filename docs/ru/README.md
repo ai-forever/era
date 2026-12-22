@@ -1,4 +1,4 @@
-# Era 0.1
+# Era 0.1.1
 
 [English quick start](../en/getting-started.md) · [SDK and operations](../en/standalone.md)
 
@@ -35,7 +35,7 @@ py -3.12 -B skills/era/scripts/install_skill.py --project <полный-путь
 
 ## Проверка
 
-В репозитории разработки установите `python -m pip install -r requirements/dev.txt -e .`, затем выполните `python tools/check_quality.py`. Эта же команда выполняется в Git после `python -m pre_commit install`. Настройки Ruff, mypy и import-linter лежат в `pyproject.toml`. Команда запускает `ruff check`, `ruff format --check`, `lint-imports` (правила слоёв), mypy для строго типизированных модулей, проверку циклов импорта и полную проверку mypy по базовой линии `tools/type_baseline.txt`.
+В репозитории разработки установите `python -m pip install -r requirements/dev.txt -e .`, затем выполните `python tools/check_quality.py`. Эта же команда выполняется в Git после `python -m pre_commit install`. Настройки Ruff, mypy и import-linter лежат в `pyproject.toml`. Команда запускает `ruff check`, `ruff format --check`, `lint-imports` (правила слоёв), mypy для строго типизированных модулей, проверку циклов импорта и проверку mypy для Linux и Windows.
 
 Из исходников без БД выполните `python -m pytest -q tests/test_release_guard.py`. Для полной проверки установите серверные и клиентские утилиты PostgreSQL 16. Запускайте `python tools/release/with_postgres.py python -m pytest -q` из исходного дерева под обычной учётной записью. Программа создаст временную БД. В готовом ZIP нет `tools/release`. После [установки](INSTALL.md) в новом окружении выполните `python -I -B -m era.hosts.terminal_cli doctor --offline --config <путь-к-owner-session.json>`. Соединение с собственной БД нужно даже при отключённых моделях.
 

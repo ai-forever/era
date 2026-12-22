@@ -17,7 +17,7 @@ from .terminal_profile import CONFIG_SCHEMA, VERSION, _sha, load_config, namespa
 
 # Imported names are re-exported: they are this module's public surface.
 from ..cli.arguments import _model_arguments as _model_arguments, _apply_proxy_options as _apply_proxy_options, _proxy_arguments as _proxy_arguments
-from .terminal_doctor import doctor
+from .terminal_doctor import doctor, mcp_import_ready
 from .terminal_import import import_memory
 from .terminal_models import authentication_info, configure_models, load_model_settings, login
 from .terminal_profile import assert_configuration_idle as assert_configuration_idle
@@ -349,6 +349,10 @@ def main(argv: list[str] | None = None) -> int:
             )
         elif args.command == "doctor":
             result = doctor(args.config, package_root=args.package_root)
+            if args.check_mcp:
+                result["mcp_import_ready"] = mcp_import_ready()
+                if not result["mcp_import_ready"]:
+                    result["status"] = "INCOMPLETE"
         elif args.command == "auth-info":
             result = authentication_info(args.config)
         elif args.command == "login":

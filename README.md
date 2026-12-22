@@ -1,10 +1,65 @@
-# Era 0.1
+# Era 0.1.1
 
 **Collective experience for AI agents**
 
 ![A Foundation Agent coordinates the crane operator and the crews guiding a prefabricated frame into position on a tower.](assets/era-cover.png)
 
 Era stores the artifacts of agent work as versioned knowledge, skills and tool contracts. A contributor submits an artifact to an owner. The Foundation Agent (FA) reviews its meaning and applicability. A worker can retrieve the accepted revision in a later session or on another machine. One worker can borrow an artifact and later contribute a new one. The Foundation Agent reviews the exchange on behalf of the owner.
+
+## Quick start
+
+**Day-one patch 0.1.1** improves installation, dependency packaging and diagnostics. [See all changes since 0.1](docs/en/CHANGELOG.md).
+
+**Already running 0.1?** Keep its original build, database and profile together. The installer creates a new owner and does not migrate existing profiles. Try 0.1.1 with a separate database and new directories.
+
+[Русская инструкция](docs/ru/INSTALL.md) · [Changelog](docs/en/CHANGELOG.md) · [Platform requirements](docs/en/platforms.md) · [Existing owner](docs/en/getting-started.md#existing-owner)
+
+Use 64-bit CPython 3.12 with venv and ensurepip on Windows x64, Linux x86-64 (glibc 2.34+) or Apple Silicon (macOS 11+, native arm64). Treat targets without native verification as experimental. [Prepare PostgreSQL 16](docs/en/getting-started.md#prepare-postgresql) and install the Codex CLI for this example. No model call is needed for the checks below.
+
+### Get the kit
+
+- **Release ZIP** — If [Releases](https://github.com/ai-forever/era/releases) lists `era-0.1.1.zip`, compare `Get-FileHash .\era-0.1.1.zip -Algorithm SHA256` (PowerShell) or `shasum -a 256 era-0.1.1.zip` (macOS) or `sha256sum era-0.1.1.zip` (Linux) with the published checksum. Extract it into an empty directory and open that directory.
+- **Git or Code → Download ZIP** — These contain source files. [Build from source](docs/en/getting-started.md#build-from-source) first. Run the build commands in the source tree. The offline kit omits `tools/release/`.
+
+### Install a new owner
+
+Run one command at a time beside `BUNDLE_CONTENTS.json`. Stop on any error. Choose two new absolute paths outside the kit. Neither directory may contain the other. The first command should report `host_supported`. It checks the host and kit only. Installation connects to PostgreSQL and should finish with `installed`.
+
+**Windows PowerShell**
+
+```powershell
+py -3.12 -B install.py --check
+py -3.12 -B install.py --venv "$HOME\era-env" --data-root "$HOME\era-data" --namespace team --backend codex
+$era = "$HOME\era-env\Scripts\era-terminal.exe"
+$config = "$HOME\era-data\owner-session.json"
+& $era doctor --offline --check-mcp --config $config
+& "$HOME\era-env\Scripts\python.exe" -B examples/beacon_contract.py
+```
+
+**Linux or macOS**
+
+```sh
+python3.12 -B install.py --check
+python3.12 -B install.py --venv "$HOME/era-env" --data-root "$HOME/era-data" --namespace team --backend codex
+era="$HOME/era-env/bin/era-terminal"
+config="$HOME/era-data/owner-session.json"
+"$era" doctor --offline --check-mcp --config "$config"
+"$HOME/era-env/bin/python" -B examples/beacon_contract.py
+```
+
+Look for `OFFLINE_VALIDATED` and `"mcp_import_ready": true`. The optional `--check-mcp` tests the FastMCP import. The local example prints `unknown`, `false`, then `true`. These checks do not verify model access.
+
+For automation, add [`--json`](docs/en/getting-started.md#scripted-installation) to the installation command.
+
+### Connect Codex
+
+Before the first model call, run `& $era login --config $config` in PowerShell or `"$era" login --config "$config"` in the same POSIX shell. To reuse your current Codex login for the FA only, pass `--codex-use-existing-login` during installation instead. Then [connect your project](docs/en/getting-started.md#install-an-offline-distribution) or try [sharing experience across two sessions](docs/en/getting-started.md#two-sessions).
+
+### Try a bug fix across two sessions
+
+An API client stops at a short page and misses an issue. Session 1 proposes a cursor-based fix. Can a fresh session recover the same revision and use its header to import reviews across an empty page?
+
+The [SDK demo](examples/shared_experience.py) writes to a disposable owner and can incur model charges. [Run the example and interpret the result](docs/en/getting-started.md#two-sessions). Python handles the sample data locally.
 
 ## Storage, retrieval and use
 
@@ -410,18 +465,9 @@ Read policy (`dual`, `single`, `selective`), decision mode (`soft`, `strict`) an
 
 ![Two clients with different permissions connect to one owner over mutually authenticated HTTPS.](assets/02-owner.svg)
 
-Use CPython 3.12 and PostgreSQL 16. Give the owner’s database role permission to create schemas. Supply `ERA_PG_HOST`, `ERA_PG_DBNAME`, `ERA_PG_USER` and `ERA_PG_PASSWORD` to the owner process. For the Codex backend, authorize its CLI.
+Follow [Quick start](#quick-start) once to install the owner. Keep the PostgreSQL settings available in each new shell. The `doctor --offline` command connects to the database without calling a model.
 
-From the unpacked distribution, choose new environment and data directories outside the distribution. This example uses a POSIX shell.
-
-```sh
-python3.12 -B install.py --venv "$HOME/era-env" \
-  --data-root "$HOME/era-data" --namespace team --backend codex
-"$HOME/era-env/bin/era-terminal" doctor --offline \
-  --config "$HOME/era-data/owner-session.json"
-```
-
-The offline check contacts the configured database. To share the installation, finish the active local session and start the HTTPS owner service. Give each client its own certificate and grant rights by namespace. A read-only client can consult material that a publisher contributed.
+To share the installation, finish the active local session and start the HTTPS owner service. Give each client its own certificate and grant rights by namespace. A read-only client can consult material that a publisher contributed.
 
 Multiple clients can keep tasks open concurrently. The owner processes requests sequentially, so a long model call can delay another request.
 
@@ -462,6 +508,8 @@ This example checks the contract structure and one predicate. The owner checks w
 [Runnable contract](examples/beacon_contract.py)
 
 ### Read a fact over the network
+
+For snippets importing `examples.*`, run Python from the source or kit root with the installed interpreter. The examples are distributed alongside the wheel.
 
 **Open a task, issue a query, answer an optional clarification and relay the selected advisory with its evidence label.**
 
@@ -522,7 +570,7 @@ Query the open task before submitting its report. If the owner requests clarific
 
 With collection enabled, the SDK treats a bare text candidate as a proposed action. Be prepared to supply the other required observations from the journal. A structured reply keeps the report-level clarification ID and supplies the full updated `positive_experience` object.
 
-[Two-session SDK example](examples/tower.py)
+[Pagination fix across two sessions](examples/shared_experience.py) · [Frame-counting example](examples/tower.py)
 
 ### Continue a contributor interview
 

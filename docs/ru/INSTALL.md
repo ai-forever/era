@@ -1,4 +1,4 @@
-# Установка Era 0.1
+# Установка Era 0.1.1
 
 Настройка [проверки условий выдачи](batch-preview.md) определяет число запросов к моделям и требования к подтверждениям.
 
@@ -15,6 +15,85 @@
 | Cloud.ru ML Space | Терминал JupyterLab, образ Linux x86-64 с CPython 3.12 | [ML Space](#cloudru-ml-space) |
 
 Модель процессора Mac видна в меню Apple → «Об этом Mac» (строка «Чип» или «Процессор»). Закреплённая версия `cryptography` не поставляется для macOS на Intel, поэтому там Era работает внутри гостевой Linux.
+
+## Быстрый старт
+
+**Патч первого дня 0.1.1.** [Изменения относительно 0.1](CHANGELOG.md) касаются установки, сборки и диагностики. Если у вас уже есть профиль 0.1, сохраните его вместе с исходной сборкой и БД. Установщик создаёт новый профиль и не выполняет миграцию. Для проверки 0.1.1 используйте отдельную базу и новые каталоги.
+
+Для примера нужны CPython 3.12 с venv и ensurepip, [отдельная база PostgreSQL 16](postgres-migration.md#первая-установка) и Codex CLI. До входа в Codex можно проверить установку без вызова модели.
+
+### Получите комплект
+
+Если в [Releases](https://github.com/ai-forever/era/releases) есть `era-0.1.1.zip`, сравните SHA-256 с опубликованной суммой. Используйте `Get-FileHash .\era-0.1.1.zip -Algorithm SHA256` в PowerShell, `sha256sum era-0.1.1.zip` в Linux или `shasum -a 256 era-0.1.1.zip` в macOS. Распакуйте архив в пустую папку и перейдите в неё.
+
+Git и **Code → Download ZIP** дают исходники. Если готового комплекта нет, соберите его из корня исходников с файлом `tools/release/build.py` с доступом к сети. В PowerShell выполните `py -3.12 -m venv ..\era-build`, затем `..\era-build\Scripts\Activate.ps1`. В Linux и macOS выполните `python3.12 -m venv ../era-build`, затем `. ../era-build/bin/activate`. Для новой сборки используйте свободный каталог вывода.
+
+```sh
+python -m pip install -r requirements/dev.txt .
+python tools/release/build.py --out ../era-builds/dist --cache ../era-builds/cache/universal
+python tools/release/compare.py ../era-builds/dist/era-0.1.1
+cd ../era-builds/dist/era-0.1.1
+```
+
+### Создайте профиль
+
+Выполняйте команды по одной из папки с `BUNDLE_CONTENTS.json`. Выберите два новых абсолютных пути вне комплекта. При ошибке остановитесь. Первая команда проверяет комплект и систему, ожидается `host_supported`. Вторая подключается к БД и должна завершиться строкой со статусом `installed`.
+
+**Windows PowerShell**
+
+```powershell
+py -3.12 -B install.py --check
+py -3.12 -B install.py --venv "$HOME\era-env" --data-root "$HOME\era-data" --namespace team --backend codex
+$era = "$HOME\era-env\Scripts\era-terminal.exe"
+$config = "$HOME\era-data\owner-session.json"
+& $era doctor --offline --check-mcp --config $config
+& "$HOME\era-env\Scripts\python.exe" -B examples/beacon_contract.py
+```
+
+**Linux и macOS**
+
+```sh
+python3.12 -B install.py --check
+python3.12 -B install.py --venv "$HOME/era-env" --data-root "$HOME/era-data" --namespace team --backend codex
+era="$HOME/era-env/bin/era-terminal"
+config="$HOME/era-data/owner-session.json"
+"$era" doctor --offline --check-mcp --config "$config"
+"$HOME/era-env/bin/python" -B examples/beacon_contract.py
+```
+
+Ожидайте `OFFLINE_VALIDATED` и `"mcp_import_ready": true`. Флаг `--check-mcp` дополнительно проверяет импорт FastMCP. Пример выводит три строки в порядке `unknown`, `false`, `true`. Доступ к модели проверяется отдельно.
+
+Перед первым запросом выполните в той же оболочке `& $era login --config $config` в PowerShell или `"$era" login --config "$config"` в Linux и macOS. Если хотите использовать текущий вход Codex только для FA, добавьте `--codex-use-existing-login` при установке и пропустите отдельный вход.
+
+При сбое проверьте первое сообщение об ошибке. Повторяйте установку с теми же путями, только если обе папки отсутствуют. [Существующий профиль](postgres-migration.md#существующие-данные) открывайте без переустановки.
+
+## Две сессии SDK
+
+В [примере](../../examples/shared_experience.py) клиент API пропускает записи, когда страница короче лимита. Первая сессия исправляет импорт задач из `/issues` и отправляет правило на рассмотрение владельцу Era. Вторая сессия ищет ту же ревизию для импорта из `/reviews`. Она читает имя заголовка из карточки, а Python по нему обходит страницы, включая пустую промежуточную.
+
+**Используйте отдельный тестовый профиль.** Пример записывает опыт в память, требует подключения к PostgreSQL и может вызвать платные модели. Сами ответы API заданы локально. Из корня комплекта после настройки моделей выполните команду для своей ОС.
+
+```powershell
+& "$HOME\era-env\Scripts\python.exe" -I -B examples/shared_experience.py --config "$HOME\era-data\owner-session.json"
+```
+
+```sh
+"$HOME/era-env/bin/python" -I -B examples/shared_experience.py --config "$HOME/era-data/owner-session.json"
+```
+
+При успешной передаче вы увидите одинаковые ID и версию в двух сессиях. Вместо одной записи `[21]` клиент вернёт `[21, 22, 23]`. Если владелец запрашивает уточнение, нет принятой ревизии, поиск её не вернул или в карточке не удалось распознать заголовок, пример завершится без подтверждения переноса. Повторный запуск создаёт новые сессии.
+
+## Установка из скрипта
+
+Добавьте `--json` к команде установки. В stdout поступит один объект JSON без вывода дочерних процессов. Предупреждения об очистке каталогов могут появиться в stderr. Сначала проверьте код завершения.
+
+| Код | Статус | Действие |
+|---|---|---|
+| 0 | `installed` | Используйте пути из полей `config` и `python`. |
+| 2 | `failed` | Проверьте параметры и требования к системе по сообщению в поле `error`. |
+| 1 | `failed` | Проверьте комплект или этап установки, указанный в поле `error`. |
+
+Если прокси требует пароль, используйте `--proxy-env ERA_PROXY_URL` и передайте адрес через окружение. Явный URL в команде может сохраниться в истории оболочки и списке процессов. Перед публикацией результата скройте локальные пути.
 
 ## Общие правила
 

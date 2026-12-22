@@ -10,6 +10,26 @@ import sys
 from .version import WHEEL
 
 
+class InstallError(Exception):
+    """An installation failure whose message is safe to display."""
+
+
+def run_step(stage, command, env, json_mode):
+    # Never print CalledProcessError, the child command or raw failure output.
+    # All three can include proxy credentials or database connection details.
+    try:
+        result = subprocess.run(command, env=env, check=True, capture_output=True)
+    except (subprocess.CalledProcessError, OSError):
+        hint = {
+            "venv": "Check Python 3.12, ensurepip and write access.",
+            "pip": "Check the offline kit and available disk space.",
+            "setup": "Check PostgreSQL connectivity, schema permissions and model options.",
+        }[stage]
+        raise InstallError(f"{stage} failed. {hint}") from None
+    if not json_mode and result.stdout:
+        print(result.stdout.decode("utf-8", errors="replace").replace("\r\n", "\n"), end="", flush=True)
+
+
 def new_external(value, bundle):
     raw = Path(value).expanduser()
     if not raw.is_absolute():
@@ -51,7 +71,7 @@ def install_fresh(bundle, venv, data, args):
     """Bootstrap with the standard library only. Validate model options in the installed CLI."""
     missing = [k for k in ("ERA_PG_HOST", "ERA_PG_DBNAME", "ERA_PG_PASSWORD", "ERA_PG_USER") if not os.environ.get(k)]
     if missing:
-        raise ValueError("era_postgres_configuration_missing:" + ",".join(missing))
+        raise InstallError("era_postgres_configuration_missing:" + ",".join(missing))
     # Exclusively reserve the venv before any operation that might need cleanup.
     venv.mkdir(mode=0o700, parents=True, exist_ok=False)
     owned = venv.lstat()
@@ -60,13 +80,14 @@ def install_fresh(bundle, venv, data, args):
     try:
         temporary.mkdir(mode=0o700)
         env = child_environment(temporary)
-        subprocess.run([sys.executable, "-I", "-X", "utf8", "-B", "-m", "venv", str(venv)], env=env, check=True)
+        run_step("venv", [sys.executable, "-I", "-X", "utf8", "-B", "-m", "venv", str(venv)], env, args.json)
         wheel = bundle / "wheels" / WHEEL
         # A universal bundle's dependencies/ holds Windows, macOS and Linux wheels and pip
         # selects this host's tags; a platform bundle holds only one platform's wheels, and
         # the caller's verify(bundle, host=...) already rejected a mismatched host before
         # install_fresh() was ever called, so dependencies/ here always matches this host.
-        subprocess.run(
+        run_step(
+            "pip",
             [
                 str(python),
                 "-I",
@@ -83,8 +104,8 @@ def install_fresh(bundle, venv, data, args):
                 str(bundle / "dependencies"),
                 str(wheel),
             ],
-            env=env,
-            check=True,
+            env,
+            args.json,
         )
         command = [
             str(python),
@@ -97,8 +118,7 @@ def install_fresh(bundle, venv, data, args):
             "setup",
             "--data-root",
             str(data),
-            "--namespace",
-            args.namespace,
+            f"--namespace={args.namespace}",
             "--model-backend",
             args.backend,
             "--context-tokens",
@@ -107,13 +127,14 @@ def install_fresh(bundle, venv, data, args):
             str(args.max_output_tokens),
         ]
         for name in ("fa_model", "worker_model", "verifier_model", "verifier_effort", "base_url", "api_key_env", "proxy_url", "proxy_env"):
-            if getattr(args, name):
-                command.extend(("--" + name.replace("_", "-"), getattr(args, name)))
+            value = getattr(args, name)
+            if value is not None:
+                command.append("--" + name.replace("_", "-") + "=" + value)
         if args.codex_use_existing_login:
             command.append("--codex-use-existing-login")
         if args.no_proxy:
             command.append("--no-proxy")
-        subprocess.run(command, env=env, check=True)
+        run_step("setup", command, env, args.json)
     except BaseException:
         # A concurrent creator may own the requested memory path. Retain it
         # even when setup failed partway and reserve a fresh path on the retry.

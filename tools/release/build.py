@@ -1,9 +1,9 @@
 """Build the distribution: stage the files, add the wheels, write the manifest and pack one ZIP.
 
-    python tools/release/build.py [--out dist] [--cache wheel-cache] [--platform windows-x64|macos-arm64|linux-x86_64]
+    python tools/release/build.py [--out ../era-builds/dist] [--cache ../era-builds/cache/universal] [--platform windows-x64|macos-arm64|linux-x86_64]
 
-The result is dist/era-<version>/ (the unpacked bundle) and dist/era-<version>.zip. With --platform
-the names carry the platform (dist/era-<version>-<platform>/) and dependencies/ holds the wheels
+The result is ../era-builds/dist/era-<version>/ (the unpacked bundle) and ../era-builds/dist/era-<version>.zip. With --platform
+the names carry the platform (../era-builds/dist/era-<version>-<platform>/) and dependencies/ holds the wheels
 of that platform only; without it the bundle is universal. The dependency wheels are downloaded
 from PyPI and checked against requirements/wheels.json; --cache keeps them between runs.
 """
@@ -31,6 +31,7 @@ from era_bundle.integrity import MANIFEST, verify  # noqa: E402
 from era_bundle.platforms import PLATFORMS  # noqa: E402
 from era_bundle.version import VERSION, WHEEL, read_version  # noqa: E402
 
+DEFAULT_OUT = Path(os.environ.get("ERA_BUILD_DIR") or layout.ROOT.parent / "era-builds" / "dist")
 SCHEMA = "era-external-package-v1"
 # Fixed timestamp of ZIP members when the build does not take one from the environment.
 DEFAULT_EPOCH = 1767225600
@@ -131,9 +132,9 @@ def pack(stage: Path, archive: Path, epoch: int) -> None:
 
 
 def main() -> int:
-    """Build dist/era-<version>/ and dist/era-<version>.zip."""
+    """Build ../era-builds/dist/era-<version>/ and ../era-builds/dist/era-<version>.zip."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--out", type=Path, default=layout.ROOT / "dist")
+    parser.add_argument("--out", type=Path, default=DEFAULT_OUT, help="Output directory (default: ERA_BUILD_DIR or ../era-builds/dist)")
     parser.add_argument("--cache", type=Path, help="reuse and fill this folder with downloaded wheels")
     parser.add_argument(
         "--platform",

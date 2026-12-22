@@ -16,6 +16,16 @@ from tools import release_guard as gate
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def test_release_docs_match_package_version():
+    heading = f"# Era {gate.VERSION}"
+    for name in ("README.md", "docs/ru/README.md", "docs/en/CHANGELOG.md", "docs/ru/CHANGELOG.md"):
+        assert (ROOT / name).read_text(encoding="utf8").splitlines()[0] == heading
+    for name in ("README.md", "docs/ru/INSTALL.md"):
+        assert f"era-{gate.VERSION}.zip" in (ROOT / name).read_text(encoding="utf8")
+    for name in ("docs/en/getting-started.md", "docs/ru/INSTALL.md"):
+        assert f"cd ../era-builds/dist/era-{gate.VERSION}\n" in (ROOT / name).read_text(encoding="utf8")
+
+
 def test_initial_release_upgrade_matrix_matches_cli():
     matrix = upgrade_matrix()
     assert matrix["target"] == gate.VERSION

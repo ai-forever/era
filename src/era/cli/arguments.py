@@ -154,6 +154,7 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("--config", required=True)
         if name == "doctor":
             command.add_argument("--offline", required=True, action="store_true")
+            command.add_argument("--check-mcp", action="store_true", help="Test the FastMCP import in an isolated interpreter")
             command.add_argument("--package-root")
         elif name == "import-memory":
             command.add_argument("--input", required=True)

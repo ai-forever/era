@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -21,8 +22,8 @@ PYTHON = ("--python-version", "3.12", "--implementation", "cp", "--abi", "cp312"
 SUPPORTED_MARKER = "sys_platform == 'win32'"
 
 
-def pins(lock: Path, sys_platform: str | None = None) -> list[str]:
-    """Exact pins of a lock file. A marker is evaluated for sys_platform; None keeps every pin."""
+def pins(lock: Path, sys_platform: str | None = None, *, bundled: frozenset[str] = frozenset()) -> list[str]:
+    """Keep runtime pins for sys_platform plus packages required by the bundle inventory. None keeps all pins."""
     selected = []
     for line in lock.read_text(encoding="utf-8").splitlines():
         spec, separator, marker = line.partition(";")
@@ -33,7 +34,8 @@ def pins(lock: Path, sys_platform: str | None = None) -> list[str]:
         if separator and sys_platform is not None:
             if marker.strip().replace('"', "'") != SUPPORTED_MARKER:
                 raise ValueError(f"unsupported environment marker: {line!r}")
-            if sys_platform != "win32":
+            name = re.sub(r"[-_.]+", "_", spec.partition("==")[0].strip()).lower()
+            if sys_platform != "win32" and name not in bundled:
                 continue
         selected.append(spec.strip())
     return selected
@@ -64,11 +66,14 @@ def download(requirements: list[str], destination: Path, extra: tuple[str, ...] 
 def runtime_wheels(lock: Path, destination: Path, platform: str | None = None) -> None:
     """The runtime dependencies for Windows x64, macOS arm64 and Linux x86-64 in one folder, or only for the named platform."""
     destination.mkdir(parents=True, exist_ok=True)
-    for route in select(platform).values():
+    inventory = locked_hashes(lock.with_name("wheels.json"))
+    for target, route in select(platform).items():
+        # A Windows-only runtime dependency can still ship on every route (e.g. tzdata).
+        bundled = frozenset(name.partition("-")[0].lower() for name in inventory if wanted(name, target))
         flags = list(PYTHON)
         for tag in route["platforms"]:
             flags += ["--platform", tag]
-        download(pins(lock, route["sys_platform"]), destination, tuple(flags))
+        download(pins(lock, route["sys_platform"], bundled=bundled), destination, tuple(flags))
 
 
 def locked_hashes(lock_json: Path) -> dict[str, str]:
