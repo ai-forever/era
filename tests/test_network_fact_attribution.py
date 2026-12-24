@@ -14,10 +14,14 @@ _TEXT = "Orion premiered in Lima"
 _QUERY = "Where did Orion premiere?"
 
 
-def _seed(profile, monkeypatch, period="", pre=None, invalid=False):
+def _seed(profile, monkeypatch, period="", pre=None, invalid=False, *, correction=False):
     create, acl, model = profile
     network = lab._owner(create)
     statement = _TEXT + (" during " + period if period else "")
+    if correction:
+        statement = "Orion premiere location is Lima."
+    evidence = "Correction: " + statement if correction else statement
+    journal = ("Orion premiere location is Dublin.\r\n   " if correction else "") + evidence + "\nPrivate detail."
     history = []
     original = model.complete
 
@@ -38,7 +42,7 @@ def _seed(profile, monkeypatch, period="", pre=None, invalid=False):
             output = original(request, **kw)
             data = json.loads(output["choices"][0]["message"]["content"])
         if schema == "era_experience_intake_v1" and "fact_checks" in request["response_format"]["json_schema"]["schema"]["properties"]:
-            data["fact_checks"] = [dict(item=0, assessment="reported", relation="none", compared=[], support=statement, question="")]
+            data["fact_checks"] = [dict(item=0, assessment="reported", relation="none", compared=[], support=evidence, question="")]
         if schema == "era_fact_typing_v1":
             data.update(kind="знание", claim=dict(subject="Orion", value="Lima", period=period, polarity="positive"))
             data["beacon"].update(address=dict(goal="identify premiere location", relation="show to premiere location", constraints=[]), pre=pre or [])
@@ -58,14 +62,14 @@ def _seed(profile, monkeypatch, period="", pre=None, invalid=False):
         result=statement,
         check="The venue is in the event announcement.",
         limits="Limited to the announced premiere",
-        evidence=statement,
+        evidence=evidence,
     )
     report = dict(
         scope,
         action="report",
         operation="announcement",
         outcome="success",
-        journal=statement + "\nPrivate detail.",
+        journal=journal,
         result="Recorded",
         positive_experience=dict(context_id=opened["experience_request"]["context_id"], items=[item]),
     )
@@ -79,6 +83,15 @@ def _seed(profile, monkeypatch, period="", pre=None, invalid=False):
     card = memory.artifact_view(aid)
     assert "claim" in json.loads(card["beacon_json"]), card
     return network, aid, history, acl
+
+
+def test_indented_correction_survives_publication_and_source_recheck(profile, monkeypatch):
+    net, aid, _, _ = _seed(profile, monkeypatch, correction=True)
+    _, _, query, reply = lab._open(net, "reader", _QUERY)
+    (advisory,) = reply["advisories"]
+    assert advisory["id"] == aid and "Lima" in advisory["body"]
+    assert "Dublin" not in str(reply) and "Private detail" not in str(reply)
+    assert net.dispatch("client", query) == reply
 
 
 def test_all_modes_one_snapshot_no_executable_or_cross_subject_delivery(profile, monkeypatch):

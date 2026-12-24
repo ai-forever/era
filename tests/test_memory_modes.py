@@ -90,7 +90,7 @@ def test_order_api():
 
 @pytest.mark.skipif(os.environ.get("ERA_RUN_ISOLATED_STORAGE_TESTS") != "yes", reason="Disposable PostgreSQL required")
 @pytest.mark.parametrize("mode", ["solo", "anarchy"])
-@pytest.mark.parametrize("scenario", ["network", "contract", "report"])
+@pytest.mark.parametrize("scenario", ["network", "contract", "report", "revisions", "ranking"])
 def test_owner_controls(mode, tmp_path, scenario):
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(map(str, sys.path)))
     proc = subprocess.run(
@@ -117,9 +117,22 @@ def _exercise(tmp_path, mode, monkeypatch, scenario):
             calls.append(schema["name"])
             if schema["name"] == "era_fa_write_v1":
                 assert ("reject" in schema["schema"]["properties"]["decision"]["enum"]) == (mode == "solo")
-                reply = dict(decision="new", target="")
+                cards = packet["cards"]
+                if scenario == "revisions" and cards:
+                    # Prefer the first textual match. A different contract must not even be offered.
+                    assert len(cards) == 1
+                    reply = dict(decision="copy", target=cards[0]["id"])
+                else:
+                    reply = dict(decision="new", target="")
             else:
-                ids = [card["id"] for card in packet["cards"]]
+                if scenario == "ranking":
+                    assert packet["done_criteria"] == "Match the destination"
+                    assert len(packet["cards"]) <= 24
+                    priority = {"local": 0, "broad": 1}
+                    labels = [(json.loads(card["body"])["body"], card["id"]) for card in packet["cards"]]
+                    ids = [aid for _, aid in sorted((priority[k], aid) for k, aid in labels if k in priority)]
+                else:
+                    ids = [card["id"] for card in packet["cards"]]
                 reply = dict(ids=[] if packet["query"] == "Withhold" and mode == "solo" else ids)
             return dict(
                 model=request["model"],
@@ -146,10 +159,59 @@ def _exercise(tmp_path, mode, monkeypatch, scenario):
         with StandaloneSession(cfg) as owner:
             if scenario == "contract":
                 _contract_binding(NetworkOwner(owner, acl), deadline, calls)
+            elif scenario == "revisions":
+                _revision_family(NetworkOwner(owner, acl), deadline)
+            elif scenario == "ranking":
+                _ranked_budget(NetworkOwner(owner, acl), deadline)
             elif scenario == "report":
                 _report_validation(NetworkOwner(owner, acl), deadline, calls)
             else:
                 _network(owner, acl, deadline, mode, calls, monkeypatch, direct_memory, grants)
+
+
+def _revision_family(net, deadline):
+    from tests.test_work_contract import fields
+
+    def open_order(key, revision):
+        send = net.work_order("fp", session="s", task=key, fields=fields(revision=revision), values=[dict(location="col", qty=2)])
+        send("open", deadline=deadline, class_hint="warehouse.count")
+        return send
+
+    saved = []
+    for key, revision in (("first", 7), ("other", 8), ("again", 7)):
+        send = open_order(key, revision)
+        receipt = send("report", operation=key, outcome="success", journal="Counted units", result="2", experience_candidates=["Sum matching rows"])
+        saved.append(receipt["fa_decisions"][0])
+    first, other, again = saved
+    assert [row["reason"] for row in saved] == ["new", "new", "copy"]
+    assert again["family"] == first["family"] != other["family"]
+    assert again["version"] == 2 and again["parent"] == first["id"]
+    for revision, expected in ((7, again), (8, other)):
+        reader = open_order("check" + str(revision), revision)
+        (card,) = reader("query")["advisories"]
+        assert card["id"] == expected["id"]
+        reader("close")
+
+
+def _ranked_budget(net, deadline):
+    def send(task, action, **data):
+        return net.dispatch("fp", dict(namespace="team", session="s", task=task, action=action, **data))
+
+    def open_task(task):
+        send(task, "open", deadline=deadline, text="Sort parcels", class_hint="shipping", done_criteria="Match the destination")
+
+    # Newest first. The exact match is the sole card beyond the first page.
+    for index, label in enumerate(["local", "broad", *(str(n) for n in range(23))]):
+        task = f"author{index}"
+        open_task(task)
+        send(task, "report", operation=task, outcome="success", journal="Sorted", result="OK", experience_candidates=[label])
+    cost = (len(json.dumps({"type": "experience", "body": "local"}, separators=(",", ":")).encode()) + 2) // 3
+    for task, budget, expected in (("one", cost, ["local"]), ("both", 6000, ["local", "broad"])):
+        open_task(task)
+        result = send(task, "query", budget=budget)
+        assert [json.loads(c["body"])["body"] for c in result["advisories"]] == expected
+        assert not result["ready_to_execute"]
+        send(task, "close")
 
 
 def _contract_binding(net, deadline, calls):
@@ -166,7 +228,7 @@ def _contract_binding(net, deadline, calls):
         return net.dispatch("fp", dict(action=action, namespace="team", session="s", task="author", **payload))
 
     for wrong in (handle(revision=8), handle(qty=3), unbound):
-        for action, payload in (("report", report), ("query", {})):
+        for action, payload in (("report", report), ("query", {}), ("close", {})):
             with pytest.raises(RequestError, match="work_order_scope_changed") as error:
                 wrong(action, **payload)
             assert error.value.status == 409

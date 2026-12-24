@@ -29,7 +29,7 @@ import uuid
 from .autonomy import AutonomyService, CoreBackend, cleaned, digest, provision_host_key
 from ..models.model_configuration import normalize_model_configuration
 from .session_contracts import MAX_TASK_SECONDS
-from . import direct_local
+from . import direct_local, order_binding
 from ..foundation.runtime_io import external_path, lock_file, unlock_file, write_json
 from typing import NotRequired, Self, TypedDict, TYPE_CHECKING
 
@@ -345,7 +345,7 @@ class StandaloneSession:
                     self.service._event("local-model:" + digest([sid, key, oid]), sid, key, "fa_dispatch", {"operation": oid})
 
     @contextmanager
-    def _work(self, task_key: str) -> Iterator[str]:
+    def _work(self, task_key: str, *, host_observation: bool = False) -> Iterator[str]:
         sid = self._sid()
         # The file lock already excludes other owners of this root. Protect
         # this session's active operation without serializing unrelated work.
@@ -353,6 +353,8 @@ class StandaloneSession:
             row = self.service.db.execute("SELECT * FROM standalone_task_limits WHERE session_id=? AND task_key=?", (sid, task_key)).fetchone()
             if row is None:
                 raise ValueError("standalone_task_not_started")
+            if not self.direct and not host_observation:
+                order_binding.check(self, task_key)
             if self._cancel.is_set() or (sid, task_key) in self._cancelled_tasks or time.time() >= row["deadline"]:
                 raise RuntimeError("standalone_task_cancelled_or_expired")
             if self._operation is not None:
@@ -391,6 +393,8 @@ class StandaloneSession:
         args = {"text": text, "done_criteria": done_criteria, "environment": environment, "class_hint": class_hint}
         if self.direct:
             args["memory_mode"] = self.memory_mode
+        elif binding := order_binding.current(text):
+            args["work_order_sha256"] = binding
         request_hash = digest(cleaned(args))
         with self._lock, self.service.journal.transaction():
             previous = self.service.db.execute(
@@ -401,6 +405,8 @@ class StandaloneSession:
             if previous is None and self.service.db.execute("SELECT 1 FROM blocking_stages LIMIT 1").fetchone():
                 raise RuntimeError("standalone_new_task_requires_resolved_operations")
             if previous is not None and (previous[0] != deadline or previous[1] != request_hash):
+                if not self.direct:
+                    order_binding.check(self, task_key)
                 raise ValueError("standalone_task_identity_or_deadline_changed")
             self.service.db.execute(
                 "INSERT OR IGNORE INTO standalone_task_limits(session_id,task_key,deadline,request_hash,query_hash) VALUES(?,?,?,?,NULL)",
@@ -412,7 +418,7 @@ class StandaloneSession:
                     self.service.session_binding(sid, active=True)
                     if self.binding and self.binding["client"] == "codex-desktop-skill":
                         enabled = False
-                return self.direct.start(task_key, text, class_hint, bool(enabled))
+                return self.direct.start(task_key, text, class_hint, bool(enabled), done_criteria=done_criteria)
             if previous is None:
                 self.service._event(
                     "opening:" + digest([self.service.namespace, sid, task_key]),
@@ -817,7 +823,8 @@ class StandaloneSession:
                 with self._work(key):
                     return direct_local.observation(self, sid, key, signed)
             if isinstance(observation, dict) and observation.get("event") in {"observation_source", "tool_result", "host_steps_v1"}:
-                with self._work(_label(body.get("task_key"), "task_key")):
+                # The host can independently attest the original task using its signed scope.
+                with self._work(_label(body.get("task_key"), "task_key"), host_observation=True):
                     return self.service.accept_host_event(signed)
             return self.service.accept_host_event(signed)
 

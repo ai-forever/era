@@ -27,7 +27,7 @@ CATEGORY = "exhibits.packing"
 
 
 @pytest.mark.skipif(os.environ.get("ERA_RUN_ISOLATED_STORAGE_TESTS") != "yes", reason="Disposable PostgreSQL required")
-@pytest.mark.parametrize("route", ["asa", "sas", "legacy"])
+@pytest.mark.parametrize("route", ["asa", "sas", "legacy", "a", "s"])
 def test_shared_revisions(tmp_path, route):
     # A standalone process binds to one core root for its entire life.
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(map(str, sys.path)))
@@ -45,11 +45,13 @@ def test_shared_revisions(tmp_path, route):
 class Local:
     def __init__(self):
         self.calls = []
+        self.packets = []
 
     def complete(self, request, *, deadline, is_active):
         assert is_active() and active_role.get() == "fa"
         field = request["response_format"]["json_schema"]
         data = json.loads(request["messages"][1]["content"])
+        self.packets.append(data)
         assert data["mode"] == memory_mode()
         cards = data["cards"]
         self.calls.append((memory_mode(), field["name"], [v["id"] for v in cards]))
@@ -290,6 +292,43 @@ def _legacy(cfg, acl, local):
         assert [v["id"] for v in shared_graph.rows(owner, CATEGORY)] == [head["id"]]
 
 
+def _task_binding(cfg, acl, local):
+    with StandaloneSession(cfg) as owner:
+        net = NetworkOwner(owner, acl)
+        old = _open(net, "old")
+        _dispatch(net, "old", "close")
+        args = dict(text="Pack frames", class_hint=CATEGORY, deadline=time.time() + 180)
+        criterion = "Pack only frames designated for export."
+        opened = _dispatch(net, "writer", "open", **args, done_criteria=criterion)
+        assert _dispatch(net, "writer", "open", **args, done_criteria=criterion) == opened
+        with pytest.raises(ValueError, match="identity_or_deadline_changed"):
+            _dispatch(net, "writer", "open", **args, done_criteria="Pack all frames.")
+        req = _report(opened, "writer", [BASE])
+        before = _snapshot(owner)
+        for invalid in [_report(old, "writer", [BASE]), dict(req, positive_experience={"items": [BASE]})]:
+            with pytest.raises(RequestError, match="experience_context_mismatch") as error:
+                _dispatch(net, "writer", "report", **invalid)
+            assert error.value.status == 409 and not local.calls and _snapshot(owner) == before
+        saved = _dispatch(net, "writer", "report", **req)
+        assert local.packets[-1]["done_criteria"] == criterion
+        assert _dispatch(net, "writer", "report", **req) == _receipt(net, "writer") == saved
+        with pytest.raises(RequestError, match="operation_payload_changed"):
+            _dispatch(net, "writer", "report", **_report(old, "writer", [BASE]))
+        assert len(local.calls) == 1
+        (card,) = saved["admitted"]
+        for key, rule in (("in", "Include framed photos."), ("out", "Exclude framed photos.")):
+            _dispatch(net, key, "open", **args, done_criteria=rule)
+            answer = _dispatch(net, key, "query", query="How to protect the glass?")
+            assert local.packets[-1]["done_criteria"] == rule
+            assert criterion not in str(answer)
+            _dispatch(net, key, "close")
+        owner.switch_memory_mode("bastion")
+        trace = owner.review_source(card["id"], card["version"])
+        assert trace["source"]["done_criteria"] == criterion
+        assert trace["source"]["context_id"] == opened["experience_request"]["context_id"]
+        assert digest(trace["source"]) == trace["candidate"]["source_hash"]
+
+
 def _entry(route, tmp):
     acl = tmp / "grants.json"
     acl.write_text(
@@ -303,6 +342,8 @@ def _entry(route, tmp):
         cfg = initialize(tmp / "owner", "team", settings, memory_mode=modes[0])["config"]
         if route == "legacy":
             _legacy(cfg, acl, local)
+        elif route in POLICIES:
+            _task_binding(cfg, acl, local)
         else:
             _mixed(cfg, acl, modes, local)
 

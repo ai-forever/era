@@ -16,19 +16,19 @@ Set `ERA_PG_HOST=127.0.0.1`, `ERA_PG_USER=era_owner` and `ERA_PG_DBNAME=era_loca
 
 ## Get the kit
 
-The Era 0.1.2 release candidate `era-0.1.2.zip` includes dependencies for **Windows x64 only**. In PowerShell, run `Get-FileHash .\era-0.1.2.zip -Algorithm SHA256` and compare the result with the checksum supplied for this archive. Extract it into an empty directory and [install the kit](#install-an-offline-distribution).
+The universal kit `era-0.1.2.1.zip` includes dependencies for Windows x64, Linux x86-64 and macOS on Apple Silicon. Single-platform archives have a `-windows-x64`, `-linux-x86_64` or `-macos-arm64` suffix. In PowerShell, run `Get-FileHash .\era-0.1.2.1.zip -Algorithm SHA256` and compare the result with the checksum supplied for this archive. Extract it into an empty directory and [install the kit](#install-an-offline-distribution).
 
 ## Build from source
 
-Git and **Code → Download ZIP** provide source files. The commands below build a universal kit that also supports macOS on Apple Silicon and Linux x86-64. Keep it separate from the Windows candidate because the two archives have the same name. The [release guide](release.md) covers builds for a single platform.
+Git and **Code → Download ZIP** provide source files. The commands below build a universal kit that also supports macOS on Apple Silicon and Linux x86-64. The [release guide](release.md) covers builds for a single platform.
 
 Start at the source root containing `tools/release/build.py` with network access and a new output directory. In PowerShell run `py -3.12 -m venv ..\era-build`, then `..\era-build\Scripts\Activate.ps1`. On Linux or macOS run `python3.12 -m venv ../era-build`, then `. ../era-build/bin/activate`.
 
 ```sh
 python -m pip install -r requirements/dev.txt .
 python tools/release/build.py --out ../era-builds/dist --cache ../era-builds/cache/universal
-python tools/release/compare.py ../era-builds/dist/era-0.1.2
-cd ../era-builds/dist/era-0.1.2
+python tools/release/compare.py ../era-builds/dist/era-0.1.2.1
+cd ../era-builds/dist/era-0.1.2.1
 ```
 
 Check that the comparison reports no problems. Continue with [installation](#install-an-offline-distribution) in this directory. If installation fails, address the first error and reuse the paths only if both are absent.

@@ -44,7 +44,7 @@ _CORRECTION = re.compile(r"\b(?:correction|corrected|erratum|amendment|replaced|
 _REVISION = re.compile(r"^(?:correction|corrected|erratum|amendment|поправка|исправление)\s*[:—-]\s*", re.I)
 _REF = re.compile(r"[#№]\s*([\w-]+)")
 _ENTRY = re.compile(r"(?:(?P<scope>[\w-]+)\s+)?[#№]\s*(?P<ref>[\w-]+)\s*[:=]\s*(?P<value>[^,;\r\n]+)")
-_BREAK = re.compile(r"(?<=[.!?])\s+|[;\r\n\u0085\u2028\u2029]+")
+_BREAK = re.compile(r"(?<=[.!?])\s+|[;\r\n\u0085\u2028\u2029]+|\Z")
 _NUM = re.compile(r"[-+−]?\d+(?:[.,]\d+)*")
 _ENTITY = re.compile(r"\b(?:for|of|для)\s+([\w-]+)$")
 _KEY = re.compile(r"^(?:the |a |an )?[\w-]+(?:\s+[\w-]+){0,5}$")
@@ -92,11 +92,13 @@ def _parts(document: str, start: int) -> Iterator[tuple[str, tuple[int, int]]]:
                 continue
         left = 0
         for match in _BREAK.finditer(line):
-            if line[left : match.start()].strip():
-                yield line[left : match.start()].strip(), (base + left, base + match.start())
+            raw = line[left : match.start()]
+            clause = raw.strip()
+            if clause:
+                # The span must slice out exactly the clause in the unmodified journal.
+                begin = base + left + len(raw) - len(raw.lstrip())
+                yield clause, (begin, begin + len(clause))
             left = match.end()
-        if line[left:].strip():
-            yield line[left:].strip(), (base + left, base + len(line.rstrip()))
 
 
 def _different_object(target: str, key: str, other_key: str) -> bool:

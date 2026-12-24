@@ -1,3 +1,14 @@
+# Era 0.1.2.1
+
+- Solo and Anarchy require the original WorkOrder to close a bound task. Replaying an accepted Solo report with the same clarification answer returns its receipt even after the deadline.
+- Bastion binds a task to the WorkOrder and its input at opening. Continue the same task with the original handle or an equivalent one. Open a new task for a new input.
+- Solo and Anarchy retain `done_criteria` in the task and in newly recorded sources. The FA sees the criterion during writing, reading and clarification.
+- A structured `positive_experience` report must include the current opening's `context_id`. Solo and Anarchy return HTTP 409 for a missing or mismatched ID. A corrected report can reuse the same operation. The simple `experience_candidates` form remains available.
+- Indentation around an explicit correction no longer puts the supporting passage outside its quote. The previous value is still rejected.
+- Solo and Anarchy compare relevant results across pages before spending the delivery budget. This can require extra FA calls. They also filter incompatible WorkOrder addresses before classifying copies and additions.
+
+For an earlier installation, keep the old build and data together and set up a separate profile. No historical records are rewritten.
+
 # Era 0.1.2
 
 ## Release candidate for Windows x64

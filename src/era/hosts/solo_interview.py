@@ -9,7 +9,7 @@ import json
 from uuid import uuid4
 
 from ..core.decision_policy import answer_kind
-from ..experience.work_order import _ORDER
+from . import order_binding
 from ..foundation.autonomy_journal import canonical, digest
 from .network_errors import RequestError
 
@@ -41,8 +41,7 @@ def _norm(text: str) -> str:
 
 
 def _identity() -> str:
-    scope = _ORDER.get()
-    return digest([scope[0].proposal(), scope[1]] if scope else None)
+    return order_binding.current() or digest(None)
 
 
 class Interview:
@@ -149,7 +148,7 @@ class Interview:
         if len(self.history) >= LIMIT or any(t["answer_kind"] == "unknown" for t in self.history):
             return True
         answers = [_norm(t["answer"]) for t in self.history]
-        known = {_norm(packet[k]) for k in ("task", "query", "journal", "result") if isinstance(packet.get(k), str)}
+        known = {_norm(packet[k]) for k in ("task", "done_criteria", "query", "journal", "result") if isinstance(packet.get(k), str)}
         return len(set(answers)) < len(answers) or any(v in known for v in answers)
 
     def decide(self, ask: Callable[..., dict], stage: str, instruction: str, packet: dict, props: dict, item: int = 0) -> dict:
@@ -186,7 +185,8 @@ class Interview:
             field = missing[0].partition(":")[2]
             if not any(t["field"] == field for t in prior):
                 # No arbitrary model text or IDs from the memory search cross this boundary.
-                public = {k: packet[k] for k in ("task", "query", "incoming", "journal", "result", "outcome", "clarification_history") if k in packet}
+                fields = ("task", "done_criteria", "query", "incoming", "journal", "result", "outcome", "clarification_history")
+                public = {k: packet[k] for k in fields if k in packet}
                 question = ask(
                     "question",
                     "Ask the worker one short, concrete question in their language about the indicated missing "

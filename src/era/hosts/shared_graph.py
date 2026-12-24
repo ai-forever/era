@@ -93,6 +93,7 @@ def append(
     operation: str,
     payload: dict,
     *,
+    done_criteria: str = "",
     legacy: tuple | None = None,
 ) -> dict:
     """Record a revision and its provenance in the shared graph."""
@@ -155,6 +156,10 @@ def append(
     )
     # Direct tasks are host records with no synthetic core agent or practice score.
     source = dict(task=task, prompt=prompt, journal=payload.get("journal", ""), outcome=payload.get("outcome", ""), result=payload.get("result", ""), item=item)
+    if done_criteria:
+        source["done_criteria"] = done_criteria
+    if payload.get("positive_experience") is not None:
+        source["context_id"] = payload["positive_experience"]["context_id"]
     db.execute(
         "INSERT INTO beacon_origins VALUES (?,?,?,?,?,?,?,?,?)",
         (aid, family, previous, mode, relation, item_type, operation, digest(source), canonical(source)),

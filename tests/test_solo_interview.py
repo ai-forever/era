@@ -18,6 +18,8 @@ from era.hosts.solo_interview import Interview
 from era.models.model_registry import ModelProvider, use_model_provider
 from era.models.model_role_transport import active_role
 
+CRITERION = "Exclude damaged frames."
+
 
 def _interview():
     return Interview(SimpleNamespace(lane="solo", owner=SimpleNamespace(_sid=lambda: "s"), db=None), "key", "write")
@@ -100,6 +102,7 @@ class Local:
         props = schema["schema"]["properties"]
         stage = schema["name"]
         data = json.loads(request["messages"][1]["content"])
+        assert data["done_criteria"] == CRITERION
         self.calls.append((stage, data))
         history = data.get("clarification_history", [])
         if stage == "era_fa_question_v1":
@@ -136,7 +139,7 @@ def _send(net, key, action, **opts):
 
 
 def _open(net, key):
-    return _send(net, key, "open", text="Pack the frames", class_hint="exhibits.packing", deadline=time.time() + 180)
+    return _send(net, key, "open", text="Pack the frames", class_hint="exhibits.packing", deadline=time.time() + 180, done_criteria=CRITERION)
 
 
 def _report(op, *items):
@@ -192,6 +195,12 @@ def _exercise(tmp_path):
             assert _send(net, "w", "report", **report) == done and count == len(provider.calls)
             with pytest.raises(RequestError, match="clarification_answer_changed"):
                 _send(net, "w", "report", **report, **_reply(q2, "swapped"))
+            with net.db:
+                net.db.execute("UPDATE standalone_task_limits SET deadline=0 WHERE session_id=?", (net.sid,))
+            assert _send(net, "w", "report", **report, **_reply(q2, "before shipping")) == done
+            with pytest.raises(RequestError, match="clarification_answer_changed"):
+                _send(net, "w", "report", **report, **_reply(q2, "different"))
+            assert count == len(provider.calls)
             for key, text, state in [("deny", "не могу ответить", "completed"), ("withdraw", "decline", "cancelled")]:
                 _open(net, key)
                 req = _report(key, "Check destination")

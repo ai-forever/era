@@ -397,11 +397,10 @@ class NetworkOwner:
                     op = digest([scope, _label(request.get("operation"))])
                     with self.owner._lock:
                         existing = direct.report_receipt(key, op, request)
-                        resuming = direct.mode == "solo" and ("clarification_id" in request or "clarification_answer" in request)
-                        if existing is not None and not resuming:
+                        if existing is not None:
                             recheck()
                             return existing
-                        if existing is None and self._expired(key):
+                        if self._expired(key):
                             raise RequestError(410, "task_expired")
                         with self.owner._work(key):
                             return direct.report(key, op, request, recheck)
@@ -417,6 +416,12 @@ class NetworkOwner:
         if action == "receipt":
             return self._receipt(op)
         task = "net-" + digest([scope, _label(request.get("session")), _label(request.get("task"))])
+        # These paths can return a replay, close a task or process evidence before
+        # entering the session's normal work guard. Check the original binding first.
+        if action in {"report", "observation", "close", "answer_clarification", "clarify_address"}:
+            from . import order_binding
+
+            order_binding.check(self.owner, task)
         if action == "close":
             return self._close(task, "remote_read_closed")
         if action == "observation":

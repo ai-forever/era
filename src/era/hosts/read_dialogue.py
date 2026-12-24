@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 
+from . import order_binding
 from .memory_context import _MemoryOwner
 from ..core.decision_policy import answer_kind
 from ..core.read_arbitration import arbitration_context
@@ -17,10 +18,7 @@ _KIND = "fa_read_review"
 
 
 def _scope() -> str:
-    from ..experience.work_order import _ORDER
-
-    bound = _ORDER.get()
-    return digest([bound[0].proposal(), bound[1]] if bound else None)
+    return order_binding.current() or digest(None)
 
 
 def _records(owner: _MemoryOwner, key: str) -> list[dict]:

@@ -75,6 +75,41 @@ def test_reference_must_resolve_at_correct_scope(sign):
     assert not fact_scope.assess(text, text, log).allowed
 
 
+@pytest.mark.parametrize("gap", ["\n ", "\r\n\t", "\n\u00a0  ", "; \t", "\u2028  "])
+@pytest.mark.parametrize("tail", ["", "  \r\n", " \t;  An unrelated note."])
+def test_correction_span_excludes_padding_in_the_original_record(gap, tail):
+    old, new = "Вес заказа составляет 4 кг.", "Вес заказа составляет 5 кг."
+    quote = "Поправка: " + new
+    journal = "[source A]\r\n" + quote + "\r\n[source B]\r\n" + old + gap + quote + tail
+    start = journal.rindex(quote)
+    span = start, start + len(quote)
+    check = fact_scope.assess(new, quote, journal, claim={"value": "5 кг"}, span=span)
+    assert check.allowed and check.reason == "correction" and check.span == span
+    assert not fact_scope.assess(old, old, journal).allowed
+    assert not fact_scope.assess(new, old, journal).allowed
+    assert not fact_scope.assess(new, quote, journal + "\n " + old, span=span).allowed
+
+
+@pytest.mark.parametrize("current", [True, False])
+def test_indented_correction_uses_the_same_span_at_intake_and_final_review(current):
+    old, new = "Gate E is open.", "Gate E is closed."
+    change = "Correction: " + new
+    journal = old + "\r\n \t" + change + "  \r\n"
+    raw, data, _ = _case(1)
+    item = raw["items"][0]
+    item.update(result=new if current else old, evidence=change if current else old)
+    data.update(journal=journal, fact_context=fact_intake.context([item], journal, {}))
+    row = dict(item=0, assessment="reported", relation="none", compared=[], support=item["evidence"], question="")
+    (check,) = fact_intake.assess({"fact_checks": [row]}, data["fact_context"], [item], [], [], journal=journal)
+    assert check["needs_evidence"] == (not current)
+    assert journal[slice(*check["source_scope"]["span"])] == change
+    if current:
+        strict_decision._validate(_answer(raw, [True]), data)
+    else:
+        with pytest.raises(strict_decision.verdicts.Invalid):
+            strict_decision._validate(_answer(raw, [True]), data)
+
+
 @pytest.mark.parametrize("self_revoke", [True, False])
 def test_intake_and_binary_review_use_same_whole_record(self_revoke):
     raw, data, _ = _case(1)

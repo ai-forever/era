@@ -18,7 +18,7 @@ from ..foundation.autonomy_journal import canonical, digest
 from ..experience.work_order import _ORDER
 from ..models import llm
 from .network_errors import RequestError
-from . import shared_graph
+from . import direct_ranking, order_binding, shared_graph
 from .solo_interview import Clarify, Interview, install as install_interviews
 
 _TABLES = (
@@ -26,20 +26,11 @@ _TABLES = (
         lane TEXT, sid TEXT, task_key TEXT, class_name TEXT, prompt TEXT, actor TEXT, collect INTEGER,
         state TEXT, operation TEXT, PRIMARY KEY(lane,sid,task_key))""",
     "ALTER TABLE fa_tasks ADD COLUMN IF NOT EXISTS order_hash TEXT",
+    "ALTER TABLE fa_tasks ADD COLUMN IF NOT EXISTS done_criteria TEXT NOT NULL DEFAULT ''",
     """CREATE TABLE IF NOT EXISTS fa_publications(
         lane TEXT, operation TEXT, request_hash TEXT, response TEXT, PRIMARY KEY(lane,operation))""",
 )
-_PAGE = 24
-
-
-def _order_hash(prompt: str) -> str | None:
-    scope = _ORDER.get()
-    if scope is None:
-        return None
-    order, text = scope
-    if text != prompt:
-        raise RequestError(409, "work_order_scope_changed")
-    return digest([order.proposal(), text])
+_PAGE = direct_ranking.PAGE_SIZE
 
 
 def _enum(values: list[str]) -> dict:
@@ -74,13 +65,20 @@ def _ask(stage: str, instruction: str, packet: dict, props: dict) -> dict:
     return reply
 
 
-def _items(payload: dict) -> list[dict]:
+def _identifiers(lane: str, sid: str, key: str) -> tuple[str, str]:
+    suffix = digest([lane, sid, key])[:24]
+    return "fa-task-" + suffix, "fa-agent-" + suffix
+
+
+def _items(payload: dict, context_id: str) -> list[dict]:
     positive, raw = payload.get("positive_experience"), payload.get("experience_candidates")
     if positive is not None and raw is not None:
         raise ValueError("experience_inputs_conflict")
     if positive is not None:
         if not isinstance(positive, dict) or not isinstance(positive.get("items"), list):
             raise ValueError("invalid_experience")
+        if positive.get("context_id") != context_id:
+            raise RequestError(409, "experience_context_mismatch")
         items = positive["items"]
     elif raw is not None:
         if not isinstance(raw, list) or any(not isinstance(s, str) for s in raw):
@@ -107,20 +105,21 @@ class DirectMemory:
             if mode == "solo":
                 install_interviews(self.db)
 
-    def start(self, key: str, text: str, category: str, collect: bool) -> dict:
+    def start(self, key: str, text: str, category: str, collect: bool, *, done_criteria: str = "") -> dict:
         """Open a task in the current mode and record its publication setting."""
         sid = self.owner._sid()
-        actor = "fa-agent-" + digest([self.lane, sid, key])[:24]
-        task = "fa-task-" + digest([self.lane, sid, key])[:24]
+        task, actor = _identifiers(self.lane, sid, key)
+        if not isinstance(done_criteria, str):
+            raise ValueError("invalid_done_criteria")
         self.db.execute(
-            """INSERT INTO fa_tasks(lane,sid,task_key,class_name,prompt,actor,collect,state,order_hash)
-               VALUES(?,?,?,?,?,?,?,'running',?) ON CONFLICT(lane,sid,task_key) DO NOTHING""",
-            (self.lane, sid, key, category, text, actor, int(collect), _order_hash(text)),
+            """INSERT INTO fa_tasks(lane,sid,task_key,class_name,prompt,actor,collect,state,order_hash,done_criteria)
+               VALUES(?,?,?,?,?,?,?,'running',?,?) ON CONFLICT(lane,sid,task_key) DO NOTHING""",
+            (self.lane, sid, key, category, text, actor, int(collect), order_binding.current(text), done_criteria),
         )
         prior = self._bound_task(key)
         if prior[4] != "running":
             raise RequestError(409, "task_closed")
-        if tuple(prior[:3]) != (category, text, actor) or bool(prior[3]) != bool(collect):
+        if tuple(prior[:3]) != (category, text, actor) or bool(prior[3]) != bool(collect) or prior["done_criteria"] != done_criteria:
             raise RequestError(409, "task_identity_changed")
         return dict(
             state="opened",
@@ -133,7 +132,7 @@ class DirectMemory:
 
     def _task(self, key: str) -> Row:
         row = self.db.execute(
-            "SELECT class_name,prompt,actor,collect,state,operation,order_hash FROM fa_tasks WHERE lane=? AND sid=? AND task_key=?",
+            "SELECT class_name,prompt,actor,collect,state,operation,order_hash,done_criteria FROM fa_tasks WHERE lane=? AND sid=? AND task_key=?",
             (self.lane, self.owner._sid(), key),
         ).fetchone()
         if row is None:
@@ -143,7 +142,7 @@ class DirectMemory:
     def _bound_task(self, key: str) -> Row:
         # Cleanup and interruption use _task even when the original adapter is gone.
         row = self._task(key)
-        if row["order_hash"] != _order_hash(row["prompt"]):
+        if row["order_hash"] != order_binding.current(row["prompt"]):
             raise RequestError(409, "work_order_scope_changed")
         return row
 
@@ -153,13 +152,16 @@ class DirectMemory:
             raise RequestError(409, "task_closed")
         return task
 
-    def _pages(self, category: str) -> Iterator[list[dict]]:
+    def _pages(self, category: str, prompt: str | None = None) -> Iterator[list[dict]]:
         page: list[dict] = []
         size = 0
         visible = shared_graph.rows(self.owner, category)
+        address = shared_graph._address({}, category, prompt)["address"] if prompt is not None and _ORDER.get() else None
         for card in visible:
+            if address is not None and card["beacon"]["address"] != address:
+                continue
             width = len(canonical(card))
-            if page and (len(page) == _PAGE or size + width > 48000):
+            if page and (len(page) == _PAGE or size + width > direct_ranking.PAGE_CHARS):
                 yield page
                 page, size = [], 0
             page.append(card)
@@ -193,12 +195,7 @@ class DirectMemory:
             if bool(target) != (kind in ("addition", "copy")):
                 raise ValueError("inconsistent_fa_target")
             if kind in ("copy", "addition"):
-                card = next(c for c in page if c["id"] == target)
-
-                # Never silently merge two different declared contracts.
-                if _ORDER.get() and card["beacon"]["address"] != shared_graph._address(incoming, "", task)["address"]:
-                    continue
-                return kind, card
+                return kind, next(c for c in page if c["id"] == target)
             if kind == "reject":
                 return kind, None
         return "new", None
@@ -254,10 +251,7 @@ class DirectMemory:
             return result
 
     def _read_pages(self, category: str, prompt: str) -> Iterator[list[dict]]:
-        for page in self._pages(category):
-            if _ORDER.get():
-                target = shared_graph._address({}, category, prompt)["address"]
-                page = [v for v in page if v["beacon"]["address"] == target]
+        for page in self._pages(category, prompt):
             if page:
                 yield page
 
@@ -276,18 +270,30 @@ class DirectMemory:
                 "Decide alone which cards should be delivered to solve this request. Return only useful, "
                 "applicable and reliable card IDs, in relevance order. Review each fragment independently. A later copy or addition does not validate earlier fragments. You may refuse all with an empty list."
             )
+
+        def rank(page: list[dict]) -> list[dict]:
+            indexed = {v["id"]: v for v in page}
+            packet = dict(mode=self.mode, task=prompt, query=query or prompt, cards=page)
+            if task["done_criteria"]:
+                packet["done_criteria"] = task["done_criteria"]
+            props = dict(ids=dict(type="array", items=_enum(list(indexed))))
+            answer = interview.decide(_ask, "search", instruction, packet, props) if interview else _ask("search", instruction, packet, props)
+            return [indexed[aid] for aid in answer["ids"]]
+
+        def cost(card: dict) -> int:
+            return max(1, (len(card["body"].encode("utf8")) + 2) // 3)
+
         with self.owner._intake_session("fa-search:" + uuid4().hex):
+            candidates = []
             for page in self._read_pages(category, prompt):
-                indexed = {v["id"]: v for v in page}
-                packet = dict(mode=self.mode, task=prompt, query=query or prompt, cards=page)
-                props = dict(ids=dict(type="array", items=_enum(list(indexed))))
-                answer = interview.decide(_ask, "search", instruction, packet, props) if interview else _ask("search", instruction, packet, props)
-                for aid in answer["ids"]:
-                    card = indexed[aid]
-                    cost = max(1, (len(card["body"].encode("utf8")) + 2) // 3)
-                    if cost <= budget:
-                        budget -= cost
-                        selected.append(self._advice(card))
+                ranked = [card for card in rank(page) if cost(card) <= budget]
+                if ranked:
+                    candidates.append(ranked)
+            for card in direct_ranking.combine(candidates, rank):
+                size = cost(card)
+                if size <= budget:
+                    budget -= size
+                    selected.append(self._advice(card))
                 if not budget:
                     break
         if not self.owner._is_active():
@@ -319,9 +325,18 @@ class DirectMemory:
 
     def report_receipt(self, key: str, operation: str, payload: dict) -> dict | None:
         """Check the task binding before replaying a report outside the live task deadline."""
-        saved = self.receipt(operation, self.report_signature(key, payload))
-        if saved is not None:
-            self._bound_task(key)
+        signature = self.report_signature(key, payload)
+        saved = self.receipt(operation, signature)
+        if saved is None:
+            return None
+        self._bound_task(key)
+        if self.mode == "solo" and ("clarification_id" in payload or "clarification_answer" in payload):
+            # Only a recorded answer may replay a committed receipt after expiry.
+            replay = Interview(self, key, "write").resume(
+                payload.get("clarification_id"), payload.get("clarification_answer"), operation=operation, signature=signature
+            )
+            if replay is None:
+                raise RequestError(409, "clarification_not_answered")
         return saved
 
     def report(self, key: str, operation: str, payload: dict, recheck: Callable[[], None] | None = None) -> dict:
@@ -342,7 +357,9 @@ class DirectMemory:
         category, prompt, actor = task["class_name"], task["prompt"], task["actor"]
         if task["state"] != "running":
             raise RequestError(409, "task_closed")
-        incoming = _items(payload)
+        # A structured report must use the exact context issued by start().
+        # Bind it before the FA can see a stale proposal or reserve a turn.
+        incoming = _items(payload, digest(_identifiers(self.lane, self.owner._sid(), key)))
         if incoming and not task["collect"]:
             raise RequestError(403, "publication_not_enabled")
         if interview and not interview.id:
@@ -363,7 +380,7 @@ class DirectMemory:
                         # Reconsider the complete batch when the worker replies. Until then
                         # no tentative revisions or retirements may survive a later question.
                         with self.db if interview else nullcontext():
-                            result = self._batch(key, operation, payload, category, prompt, actor, incoming, interview)
+                            result = self._batch(key, operation, payload, category, prompt, actor, incoming, interview, task["done_criteria"])
                     except Clarify as stop:
                         if interview is None:
                             raise
@@ -384,9 +401,20 @@ class DirectMemory:
             return result
 
     def _batch(
-        self, key: str, operation: str, payload: dict, category: str, prompt: str, actor: str, incoming: list[dict], interview: Interview | None
+        self,
+        key: str,
+        operation: str,
+        payload: dict,
+        category: str,
+        prompt: str,
+        actor: str,
+        incoming: list[dict],
+        interview: Interview | None,
+        done_criteria: str,
     ) -> dict:
         source = {name: payload.get(name, "") for name in ("journal", "result", "outcome")} if self.mode == "solo" else {}
+        if done_criteria:
+            source["done_criteria"] = done_criteria
         decisions, admitted = [], []
         for i, item in enumerate(incoming):
 
@@ -394,7 +422,7 @@ class DirectMemory:
                 # Only one writable tip per family. A reviewed ancestor
                 # remains visible on read and can never be overwritten.
                 shadowed = set()
-                for page in self._pages(category):
+                for page in self._pages(category, prompt):
                     visible = []
                     for card in page:
                         if card["family"] in shadowed:
@@ -410,7 +438,7 @@ class DirectMemory:
             if kind == "reject":
                 decisions.append(dict(index=i, decision="rejected", reason="fa_rejected"))
                 continue
-            row = shared_graph.append(self.owner, self.mode, category, actor, key, prompt, item, kind, prior, operation, payload)
+            row = shared_graph.append(self.owner, self.mode, category, actor, key, prompt, item, kind, prior, operation, payload, done_criteria=done_criteria)
             decisions.append(dict(**row, index=i, decision="accepted", reason=kind))
             admitted.append(row)
         return dict(
@@ -426,7 +454,7 @@ class DirectMemory:
     def close(self, key: str) -> dict:
         """Close an FA task without publishing experience."""
         with self.owner._lock, self.owner.service.journal.transaction():
-            self._task(key)
+            self._bound_task(key)
             self.db.execute("UPDATE fa_tasks SET state='closed' WHERE lane=? AND sid=? AND task_key=? AND state='running'", (self.lane, self.owner._sid(), key))
             return dict(state="closed")
 

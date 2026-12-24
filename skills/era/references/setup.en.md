@@ -1,6 +1,6 @@
 # Install Era and configure Codex
 
-The release candidate `era-0.1.2.zip` targets Windows x64 only. For macOS on Apple Silicon and Linux x86-64, build the universal kit separately from source.
+The universal kit `era-0.1.2.1.zip` includes dependencies for Windows x64, Linux x86-64 and macOS on Apple Silicon. Single-platform archives have a `-windows-x64`, `-linux-x86_64` or `-macos-arm64` suffix.
 
 Use Python 3.12 and a working Codex installation. `install.py --check` reports the detected platform and verifies the package without creating anything. Choose an existing project and two **new, separate** directories outside the distribution for the virtual environment and memory. Each installation starts with a new memory. A running Desktop chat keeps the worker model selected in that chat. The service model is configured in the Era owner. [Русская версия](setup.md)
 

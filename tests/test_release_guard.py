@@ -17,13 +17,17 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_release_docs_match_package_version():
-    heading = f"# Era {gate.VERSION}"
-    for name in ("README.md", "docs/ru/README.md", "docs/en/CHANGELOG.md", "docs/ru/CHANGELOG.md"):
-        assert (ROOT / name).read_text(encoding="utf8").splitlines()[0] == heading
-    for name in ("README.md", "docs/ru/INSTALL.md"):
-        assert f"era-{gate.VERSION}.zip" in (ROOT / name).read_text(encoding="utf8")
+    # The 0.1.2.1 hotfix ships the original 0.1.2 READMEs in both languages.
+    overview = "0.1.2" if gate.VERSION == "0.1.2.1" else gate.VERSION
+    for name in ("README.md", "docs/ru/README.md"):
+        assert (ROOT / name).read_text(encoding="utf8").splitlines()[0] == f"# Era {overview}"
+    assert f"era-{overview}.zip" in (ROOT / "README.md").read_text(encoding="utf8")
+    for name in ("docs/en/CHANGELOG.md", "docs/ru/CHANGELOG.md"):
+        assert (ROOT / name).read_text(encoding="utf8").splitlines()[0] == f"# Era {gate.VERSION}"
     for name in ("docs/en/getting-started.md", "docs/ru/INSTALL.md"):
-        assert f"cd ../era-builds/dist/era-{gate.VERSION}\n" in (ROOT / name).read_text(encoding="utf8")
+        guide = (ROOT / name).read_text(encoding="utf8")
+        assert f"era-{gate.VERSION}.zip" in guide
+        assert f"cd ../era-builds/dist/era-{gate.VERSION}\n" in guide
 
 
 def test_initial_release_upgrade_matrix_matches_cli():
