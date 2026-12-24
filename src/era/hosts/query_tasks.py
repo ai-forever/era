@@ -11,7 +11,7 @@ import time
 
 from era.retrieval.query_request import _optional_budget
 from era.retrieval.query_response import _number
-from ..foundation.autonomy_journal import canonical, cleaned, digest, _label
+from ..foundation.autonomy_journal import canonical, digest, _label
 from ..foundation.operation_metrics import stage
 from ..foundation.task_status import QueryTaskState, TaskOutcome
 from ..storage.query_operations import QueryOperations
@@ -61,6 +61,8 @@ class QueryTasks(AutonomyService):
                 with stage("db_wait", retries=0):
                     held.enter_context(self.lock)
                     self.db.execute("BEGIN")
+                    # Before any row lock, in the order that every journal writer uses.
+                    self.journal._lock_writes()
             else:
                 held.enter_context(self.lock)
                 self.db.execute("BEGIN")
@@ -81,21 +83,10 @@ class QueryTasks(AutonomyService):
         return None
 
     def _qevent(self, event_id: str, sid: str, task_key: str, kind: str, body: dict[str, object]) -> _QueryEventReceipt:
-        # Called only inside the query transaction; unlike _event this must not
-        # commit an inner transaction before task/request state is saved.
-        _label(event_id, "event_id")
-        body = cleaned(body)
-        old = self._prior_qevent(event_id, sid, task_key, kind, body)
-        if old is not None:
-            return old
-        prior = self.db.execute("SELECT chain FROM events ORDER BY seq DESC LIMIT 1").fetchone()
-        previous = prior[0] if prior else "0" * 64
-        chain = digest({"previous": previous, "event_id": event_id, "session_id": sid, "task_key": task_key, "kind": kind, "body": body})
-        self.db.execute(
-            "INSERT INTO events(event_id,session_id,task_key,kind,body,digest,previous,chain,created) VALUES(?,?,?,?,?,?,?,?,?)",
-            (event_id, sid, task_key, kind, canonical(body), digest(body), previous, chain, time.time()),
-        )
-        return {"event_id": event_id, "sha256": chain, "replayed": False}
+        # Joins the open query transaction, so the event and the journal tip are
+        # saved or rolled back together with the task/request state.
+        receipt = self.journal.append(event_id, sid, task_key, kind, body)
+        return {"event_id": event_id, "sha256": receipt["sha256"], "replayed": receipt["replayed"]}
 
     def _is_query_task(self, sid: object, key: object) -> bool:
         return self.db.execute("SELECT 1 FROM query_tasks_v2 WHERE session_id=? AND task_key=?", (sid, key)).fetchone() is not None
