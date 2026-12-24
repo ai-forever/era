@@ -53,8 +53,12 @@ def initialize(
     recall_advice: bool = False,
     collect_experience: bool = True,
     unbounded_lessons: bool = False,
+    memory_mode: str | None = None,
 ) -> dict:
     """Create a new installation with zero artifacts. Never import historical DBs."""
+    from ..core.decision_policy import memory_mode as parse_mode
+
+    selected_mode = parse_mode("bastion" if memory_mode is None else memory_mode)
     root = external_path(data_root)
     namespace = _label(namespace, "namespace")
     models = normalize_model_configuration(model_config)
@@ -103,6 +107,7 @@ def initialize(
             "runtime_root": str(root / "runtime"),
             "journal_root": str(root / "journals"),
             "namespace": namespace,
+            "memory_mode": selected_mode,
             "source_sha256": source,
             "model_configuration": models,
             "collect_experience": collect_experience,
@@ -116,6 +121,14 @@ def initialize(
         }
         target = root / "owner-session.json"
         write_json(target, config)
-        return {"status": "initialized_empty", "config": str(target), "namespace": namespace, "learning_root": str(learning), "artifacts": 0, "model_calls": 0}
+        return {
+            "status": "initialized_empty",
+            "memory_mode": selected_mode,
+            "config": str(target),
+            "namespace": namespace,
+            "learning_root": str(learning),
+            "artifacts": 0,
+            "model_calls": 0,
+        }
     finally:
         db.close()

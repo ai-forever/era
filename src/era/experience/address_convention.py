@@ -47,4 +47,15 @@ or a role in relation. Preserve the full restriction for prohibitions, condition
 exceptions and qualified requirements. Do not select one of several open alternatives.
 Keep input properties and applicability thresholds separate from output methods.
 They remain facts or prerequisites to verify, never proof that a requirement is met.
+On both publication and reading, distinguish the requested operation from the implementation.
+For a named, versioned specification preserve the exact mandatory method clause of the work order
+as a constraint. Implementation details that only the author describes remain in the body and
+must not become extra requirements for the reader to already know the answer. Preserve any
+additional mandatory method, scope, exception or output requested by the caller. Retain all
+runtime prerequisites separately, including tool availability, specification identity and actual
+input limits when relevant. An observed example is not a permanent condition on future input.
+For the identity of a requested specification use source.specification.id, for an actual list
+length use input.length, for actual extrema use input.minimum and input.maximum. Use
+input.integer_list for the requirement of an integral list and tool.<name>.available for
+actual availability. Never infer any of those values from a proposed procedure or its example.
 """

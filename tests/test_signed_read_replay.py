@@ -8,7 +8,7 @@ from copy import deepcopy
 
 import pytest
 
-from era.experience import catalog_experience, host_steps, memory
+from era.experience import borrows, catalog_experience, host_steps, memory
 from era.foundation.runtime_io import digest
 from era.hosts.experience_dialogue import _events
 from era.hosts.host_signing import sign_host_event
@@ -107,20 +107,31 @@ def test_signed_read_advice_after_decline_and_disagreement(profile, monkeypatch,
     model.seed = ("invoice", "locate invoice documentation", [], [], "")
     disagreement._signed_conditions(model, monkeypatch)
     donor, ref, expected = _donate(lab._owner(create), mode)
-    readings, reviews = disagreement._readers(model, monkeypatch, "omit-verifier")
+    audit = disagreement._readers(model, monkeypatch, "omit-verifier", decision="fa")
     network = lab._owner(create)
     _, _, query, delivery = lab._open(network, "recipient", disagreement._TASK)
     assert delivery["borrow_id"] != donor
     calls = model.counts
     if ref is None:
         # An empty bank has no address to encode. The journal cannot seed a card or trigger a source review.
-        assert not readings and not reviews
+        assert not audit.readers and not audit.decisions
+        assert delivery["delivery_decision"] == "no" and not delivery.get("fa_read")
         assert not delivery["advisories"] and not delivery["artifacts"] and not delivery.get("ready_to_execute")
         assert network.dispatch("client", query) == delivery
         assert lab._owner(create).dispatch("client", query) == delivery and model.counts == calls
         return
-    assert [bool(x) for x in readings] == [True, False] and reviews == [True, False]
-    frozen = disagreement._empty_execution(delivery, disagreement._SOURCE)
+    assert [(role, bool(r["requested_sources"])) for role, r in audit.readers] == [("fa", True), ("verifier", False)]
+    ((packet, verdict),) = audit.decisions
+    assert packet["request"] == disagreement._TASK and packet["disagreement_fields"] == disagreement._SOURCE
+    assert packet["eligible_readings"] == ["fa"] and verdict["decision"] == delivery["fa_read"] == "fa"
+    assert all(text not in json.dumps(packet) for text in _HIDDEN)
+    assert delivery["ready_to_execute"] is False and delivery["complete_for_known_graph"] is False
+    assert delivery["delivery_decision"] == "yes" and not delivery.get("availability")
+    frozen = disagreement._empty_execution(delivery)
+    situation = frozen["request"]["situation"]
+    audit.assert_bound(situation)
+    assert [s["name"] for s in situation["encoding_evidence"]["review"]["sources"]] == ["Billing"]
+    assert situation["source_conflicts"] == {ref["id"]: ref["version"]}
     (hint,) = delivery["advisories"]
     assert hint["mode"] == "advice_only" and hint["executable"] is False
     assert (hint["id"], hint["version"]) == (ref["id"], ref["version"])
@@ -136,7 +147,36 @@ def test_signed_read_advice_after_decline_and_disagreement(profile, monkeypatch,
             network = lab._owner(create)
         replay = network.dispatch("client", query)
         assert replay["borrow_id"] == delivery["borrow_id"] and not replay["advisories"]
-        assert disagreement._empty_execution(replay, disagreement._SOURCE) == frozen and model.counts == calls
+        assert disagreement._empty_execution(replay) == frozen and model.counts == calls
+        assert replay["delivery_decision"] == "no"
     _, _, _, fresh = lab._open(network, "after-withdrawal", disagreement._TASK)
     assert fresh["borrow_id"] != delivery["borrow_id"] and not fresh["advisories"]
-    disagreement._empty_execution(fresh, disagreement._SOURCE)
+    latest = disagreement._empty_execution(fresh)
+    assert len(audit.decisions) == 2 and fresh["delivery_decision"] == "no"
+    audit.assert_bound(latest["request"]["situation"])
+
+
+def test_signed_read_does_not_override_a_final_fa_refusal(profile, monkeypatch):
+    create, _, model = profile
+    model.seed = ("invoice", "locate invoice documentation", [], [], "")
+    disagreement._signed_conditions(model, monkeypatch)
+    _, ref, _ = _donate(lab._owner(create), "typed")
+    assert ref and memory.artifact_view(ref["id"])
+    # The source and a required subtask are split across the two readings.
+    # A signed catalogue cannot substitute for a complete reading.
+    audit = disagreement._readers(model, monkeypatch, "split-obligations", decision="reject")
+    network = lab._owner(create)
+    _, opened, query, denied = lab._open(network, "recipient", disagreement._TASK)
+    ((packet, verdict),) = audit.decisions
+    assert packet["disagreement_fields"] == disagreement._SOURCE and packet["eligible_readings"] == []
+    assert verdict["decision"] == denied["fa_read"] == "reject"
+    assert denied["state"] == "declined" and denied["delivery_decision"] == "no"
+    assert not denied["artifacts"] and not denied["advisories"] and not denied["ready_to_execute"]
+    assert "borrow_id" not in denied and not denied["automatic_retry"]
+    assert all(text not in json.dumps([packet, denied]) for text in _HIDDEN)
+    key = opened["observation_scope"]["task_key"]
+    bid = network.owner.service.session_task(network.sid, key)["borrow_id"]
+    audit.assert_blocked(borrows.delivery_receipt(bid))
+    calls = model.counts
+    assert network.dispatch("client", query) == denied
+    assert lab._owner(create).dispatch("client", query) == denied and model.counts == calls

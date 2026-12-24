@@ -127,8 +127,32 @@ def test_worker_and_committed_v1_remain_batch_scoped(monkeypatch, blocked):
     assert "catalog_decision_v2" not in review
     assert review["report_sha256"] == digest(ce.draft(original, record["items"]))
     assert review["state"] == ("clarification_required" if blocked else "ready")
-    # Old owner reviews shared the original report digest and lacked a verdict matrix.
-    assert len(ce.approved(task, original, record)) == (0 if blocked else 4)
+    # An ordinary Bastion acceptance carries a worker decision for every item.
+    # It cannot be replayed as a signed-host catalogue receipt.
+    if blocked:
+        assert "final_decisions" not in review
+        assert ce.approved(task, original, record) == []
+    else:
+        assert review["final_decisions"] == [dict(item=i, decision="accept", reason="reviewed") for i in range(4)]
+        with pytest.raises(ValueError, match="catalog_review_mismatch"):
+            ce.approved(task, original, record)
+
+    # Reconstruct the committed v1 format independently of the current worker
+    # verdict. The old owner sealed the entire batch, without per-item choices.
+    legacy = dict(
+        context_id=record["context_id"],
+        round=1,
+        decision_sha256=digest(_answer(blocked)),
+        report_sha256=digest(ce.draft(original, record["items"])),
+        experience_sha256=digest(ce.draft(original, record["items"])["positive_experience"]),
+        state="clarification_required" if blocked else "ready",
+        questions=[dict(item=i, field="goal", reason=reason, question="What does this lookup establish?") for i, reason in blocked.items()],
+    )
+    _seal(legacy)
+    selected, bodies = ce.approved_selection(task, original, dict(record, review=legacy))
+    assert selected == ([] if blocked else record["items"])
+    assert bodies == ce.approved(task, original, dict(record, review=legacy))
+    assert len(bodies) == (0 if blocked else 4)
 
 
 @pytest.mark.parametrize(

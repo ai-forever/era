@@ -75,6 +75,7 @@ class SituationEncodingError(ValueError):
     """A received encoder answer failed the local address protocol, not storage/auth."""
 
     response_sha256: str | None = None
+    final_arbitration: bool = False
     disagreement_fields: tuple[str, ...] = ()
     catalog_evidence: dict | None = None
 

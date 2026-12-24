@@ -7,7 +7,7 @@ import re
 from ..foundation.runtime_io import digest, is_sha256
 from .channel_keys import compare_channels, project_channels, validate_channels
 from .instruction_alignment import ConfirmAlignment, align, valid_alignment
-from . import read_paraphrase
+from . import read_arbitration, read_paraphrase
 from .fact_vocabulary import POLICY as VOCABULARY_POLICY
 from .read_policy import SINGLE_POLICY, current_policy, no_catalog_question, simple_question, single_eligible, single_read
 from .source_review import ConfirmSource, confirm_omission, confirm_target_app, valid_source_review
@@ -184,8 +184,13 @@ def validate_review(result: dict) -> None:
         _validate_fact(result, proof, rev)
         return
     _require(proof.get("claim_policy") == DUAL_POLICY)
-    _require(isinstance(rev, dict) and set(rev) - {"channels", "alignment", "source_review"} == {"fa", "verifier", "action", "coverage", "sources", "binding"})
+    _require(
+        isinstance(rev, dict)
+        and set(rev) - {"channels", "alignment", "source_review", "arbitration"} == {"fa", "verifier", "action", "coverage", "sources", "binding"}
+    )
     _require(all(is_sha256(rev[k]) for k in ("fa", "verifier", "binding")) and _seal(result) == rev["binding"])
+    if "arbitration" in rev:
+        _require(read_arbitration.valid(result, rev["arbitration"]))
     if "alignment" in rev:
         alignment = rev["alignment"]
         _require("channels" not in rev and type(alignment) is dict)
@@ -267,6 +272,9 @@ def agree(
     confirm_alignment: ConfirmAlignment | None = None,
     confirm_source: ConfirmSource | None = None,
     confirm_target: ConfirmSource | None = None,
+    original_readings: list[dict] | None = None,
+    arbitrate: read_arbitration.Arbitrate | None = None,
+    observation_only: bool = False,
 ) -> tuple[dict, list[tuple[str, str, dict]]]:
     """Reconcile grounded readings before any lookup. Trusted owner restrictions remain cumulative."""
     primary = _project(f, fa)
@@ -283,6 +291,12 @@ def agree(
         differences.add("channels")
     receipt = None
     source_receipt = None
+    final = None
+    if differences and read_arbitration.enabled():
+        final = read_arbitration.choose(f, base, original_readings or [fa, verifier], primary, other, differences, observation_only, arbitrate)
+        if final["decision"] == "verifier":
+            primary = other
+        differences.clear()
     if confirm_source is not None and not left and not right and "sources" in differences and differences <= {"sources", "goal", "relation", "subquestions"}:
         confirmed = confirm_omission(f, base, primary, other, [digest(fa), digest(verifier)], confirm_source, confirm_alignment)
         if confirmed is not None:
@@ -336,4 +350,6 @@ def agree(
         "unresolved_discriminators": primary["unresolved_discriminators"],
         "encoding_evidence": proof,
     }
+    if final is not None:
+        read_arbitration.bind(result, f, final)
     return result, [(s["kind"], s["name"], f.resolve(s["fragment_id"])) for s in sources]

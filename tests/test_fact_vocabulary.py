@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import pytest
 
+from era.core.decision_policy import decision_mode
 from era.core.fact_lookup import select
 from era.core.fact_vocabulary import canonical_pair, directed_fact
 from era.core.instruction_review import seal_review, validate_review
@@ -212,16 +213,29 @@ def test_direction_and_scale_require_agreement_on_evidence(dissent, statement):
         assert data["claims"][0]["citation"] == statement
         assert data["claims"][0]["value"] == "half"
         assert data["claims"][0]["relation"] == item["claim"]["relation"]
+        if system.startswith("ERA_FACT_ARBITRATION_V1"):
+            assert role == "fa" and dissent == "verifier"
+            assert data["kernel"] == ["verifier_objection"]
+            assert data["verifier"] == dict(decision="contradiction", issue="relation", quote=statement)
+            return dict(decision="no", comparison="conflict", quote="", reason="Scale or direction differs from the original question.")
         assert not any(k in data for k in ("fa", "verifier"))
         if role == dissent:
             return dict(decision="contradiction", issue="relation", quote=statement)
         return dict(decision="supported", issue="none", quote=statement)
 
     task = dict(situation=_AMOUNT, envelope=dict(text=_QUERY))
-    with patch.object(fact_review, "_call", side_effect=ballot):
+    with decision_mode("soft"), patch.object(fact_review, "_call", side_effect=ballot):
         result = fact_review.check(None, "owner", task, "check", candidates, "", "")
     assert sorted(calls) == ["fa", "verifier"]
     assert result["decision"] == "contradiction" and result["alignment"][dissent]["issue"] == "relation"
+    calls.clear()
+    with decision_mode("bastion"), patch.object(fact_review, "_call", side_effect=ballot):
+        result = fact_review.check(None, "owner", task, "check", candidates, "", "")
+    assert calls == ["verifier", "fa"] and result["fact_decision"] == "no"
+    if dissent == "verifier":
+        assert result["decision"] == "different" and result["arbitration"]["verifier"]["issue"] == "relation"
+    else:
+        assert result["decision"] == "contradiction" and result["alignment"]["fa"]["issue"] == "relation"
 
 
 @pytest.mark.parametrize("target", ["gain output ratio", "output loss proportion", "output gain date", "output gain forecast proportion"])

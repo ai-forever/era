@@ -143,6 +143,26 @@ def _publish(network, catalogs):
     return first["borrow_id"], refs, notes
 
 
+def _confirmed_catalog_read(delivery, audit, refs):
+    """The FA retains the explicitly cited source without authorizing execution."""
+    assert delivery["fa_read"] == "fa" and not delivery.get("availability")
+    if delivery["advisories"]:
+        assert delivery["ready_to_execute"] is False and delivery["complete_for_known_graph"] is False
+    else:
+        # A fresh request after revocation has no delivery envelope at all.
+        assert delivery["delivery_decision"] == "no" and not delivery.get("ready_to_execute")
+    packet, verdict = audit.decisions[-1]
+    assert packet["request"] == disagreement._TASK and packet["disagreement_fields"] == disagreement._SOURCE
+    assert packet["eligible_readings"] == ["fa"] and verdict["decision"] == "fa"
+    assert packet["fa"]["requested_sources"] and not packet["verifier"]["requested_sources"]
+    frozen = disagreement._empty_execution(delivery)
+    situation = frozen["request"]["situation"]
+    audit.assert_bound(situation)
+    assert [s["name"] for s in situation["encoding_evidence"]["review"]["sources"]] == ["Billing"]
+    assert situation["source_conflicts"] == {ref["id"]: ref["version"] for ref in refs}
+    return frozen
+
+
 @pytest.mark.parametrize("extended", [False, True], ids=["three", "six-unbounded"])
 def test_signed_group_admits_each_catalog_but_only_issues_the_requested_one(profile, monkeypatch, extended):
     create, _, model = profile
@@ -157,11 +177,12 @@ def test_signed_group_admits_each_catalog_but_only_issues_the_requested_one(prof
     donor, refs, notes = _publish(owner(), catalogs)
     if extended:
         assert len(refs) == 6 and list(refs)[5] == "billing"
-    disagreement._readers(model, monkeypatch, "omit-verifier")
+    audit = disagreement._readers(model, monkeypatch, "omit-verifier", decision="fa")
     network = owner()
     _, _, query, first = lab._open(network, "recipient", disagreement._TASK)
     assert first["borrow_id"] != donor
-    frozen = disagreement._empty_execution(first, disagreement._SOURCE)
+    assert len(audit.decisions) == 1
+    frozen = _confirmed_catalog_read(first, audit, refs.values())
     (hint,) = first["advisories"]
     assert hint["mode"] == "advice_only" and hint["executable"] is False
     assert dict(id=hint["id"], version=hint["version"]) == refs["billing"]
@@ -176,7 +197,7 @@ def test_signed_group_admits_each_catalog_but_only_issues_the_requested_one(prof
             if restart:
                 network = owner()
             replay = network.dispatch("client", query)
-            assert replay["borrow_id"] == first["borrow_id"] and disagreement._empty_execution(replay, disagreement._SOURCE) == frozen
+            assert replay["borrow_id"] == first["borrow_id"] and disagreement._empty_execution(replay) == frozen
             assert model.counts == calls
             if withdrawn == "billing":
                 assert not replay["advisories"]
@@ -184,4 +205,5 @@ def test_signed_group_admits_each_catalog_but_only_issues_the_requested_one(prof
                 assert replay == first
     _, _, _, fresh = lab._open(network, "after-withdrawal", disagreement._TASK)
     assert fresh["borrow_id"] != first["borrow_id"] and not fresh["advisories"]
-    disagreement._empty_execution(fresh, disagreement._SOURCE)
+    assert len(audit.decisions) == 2
+    _confirmed_catalog_read(fresh, audit, [ref for app, ref in refs.items() if app not in ("stock", "billing")])

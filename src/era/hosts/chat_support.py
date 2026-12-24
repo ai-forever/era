@@ -80,7 +80,7 @@ def tool_for_config(config: dict) -> dict:
         return tool
     from era.hosts.terminal_host import standalone_tool
 
-    return {"type": "function", **standalone_tool()}
+    return {"type": "function", **standalone_tool(config.get("memory_mode", "bastion"))}
 
 
 def _worker_home(config: dict[str, object], selected: str | Path | None, use_existing: bool) -> Path:

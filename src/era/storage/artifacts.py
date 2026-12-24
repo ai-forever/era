@@ -50,6 +50,20 @@ class ArtifactWrites(MemoryRows):
         """Mark the artifact revoked and retired within the current transaction."""
         self._db.execute("UPDATE artifacts SET status='отозван', retired=1 WHERE id=?", (artifact_id,))
 
+        # A proposed copy or addition must not keep serving withdrawn source text.
+        # No draft can retire a verified parent, even on a mixed-version chain.
+        self._db.execute(
+            """
+            WITH RECURSIVE children(id) AS (
+                SELECT CAST(? AS TEXT) UNION
+                SELECT l.src FROM links l JOIN children c ON c.id=l.dst
+                WHERE l.rel IN ('proposed_revision','supersedes')
+            ) UPDATE artifacts SET status='отозван', retired=1
+              WHERE id IN (SELECT id FROM children) AND status IN ('fa_unreviewed','fa_selected')
+        """,
+            (artifact_id,),
+        )
+
     def canonical_examples(self, class_key: str, status: str, exclude: str) -> list[Row]:
         """Read other eligible canonical titles and bodies for the same class."""
         return self._db.execute(

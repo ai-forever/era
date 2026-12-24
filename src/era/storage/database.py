@@ -211,6 +211,11 @@ def read_only_snapshot(path: str | Path) -> Iterator[PgConnection]:
         connection.close()
 
 
+def ensure_ready() -> None:
+    """Apply pending migrations for the selected core before opening a host adapter."""
+    connect()
+
+
 def connect() -> PgConnection:
     """Acquire a completely initialized connection or leave no cached handle."""
     readonly = getattr(_local, "readonly", None)

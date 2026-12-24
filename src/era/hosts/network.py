@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 from collections.abc import Sequence
 from typing import TypeAlias
 
+from ..models.model_registry import provider_context
 from .network_owner import NetworkOwner, RequestError, authorize
 from socket import socket
 
@@ -133,6 +134,7 @@ class _Server(ThreadingHTTPServer):
 
     def __init__(self, address: tuple[str, int], handler: type[BaseHTTPRequestHandler]) -> None:
         super().__init__(address, handler)
+        self._providers = provider_context()
         self.dispatch_lock = threading.Lock()
         self.slots = threading.BoundedSemaphore(_MAX_CONNECTIONS)
         self._queue_lock = threading.Lock()
@@ -151,7 +153,8 @@ class _Server(ThreadingHTTPServer):
             finally:
                 self.dispatch_lock.release()
 
-        principal = tuple(authorize(self.memory.grants_path, fingerprint, self.memory.namespace, "read"))
+        permission = "guidance" if request.get("guidance") is True else "read"
+        principal = tuple(authorize(self.memory.grants_path, fingerprint, self.memory.namespace, permission))
         key = (fingerprint, principal, _encoded(request))
         with self._queue_lock:
             pending = self._queued.get(key)
@@ -169,7 +172,7 @@ class _Server(ThreadingHTTPServer):
         # All participants share one bounded lock wait and one owner operation.
         # No worker waits for the owner while holding a connection or the queue lock.
         result = pending.result()
-        if tuple(authorize(self.memory.grants_path, fingerprint, self.memory.namespace, "read")) != principal:
+        if tuple(authorize(self.memory.grants_path, fingerprint, self.memory.namespace, permission)) != principal:
             raise RequestError(403, "access_denied")
         return result
 
@@ -200,7 +203,7 @@ class _Server(ThreadingHTTPServer):
 
     def process_request_thread(self, request: _Request, client_address: object) -> None:
         try:
-            super().process_request_thread(request, client_address)
+            self._providers.copy().run(super().process_request_thread, request, client_address)
         finally:
             try:
                 from ..storage import database as db

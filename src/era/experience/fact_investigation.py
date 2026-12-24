@@ -7,6 +7,7 @@ import re
 import time
 
 from ..core import fact_binding
+from ..core.fact_journal import numeric_conflict as numeric_conflict
 from ..foundation.runtime_io import digest, is_sha256
 from .intake_verdicts import require
 
@@ -115,13 +116,6 @@ def _detail(anchor: str, claim: str) -> set[str]:
     if not linked:
         return set()
     return {w for w in words - original - common if len(w) >= 2 or w.isdecimal()}
-
-
-def numeric_conflict(claim: str, citation: str) -> bool:
-    """Flag changed numbers in otherwise identical statements, retaining signs and decimal points."""
-    pattern = r"[-+−]?\d+(?:[.,]\d+)*"
-    left, right = fact_binding.norm(claim), fact_binding.norm(citation)
-    return re.sub(pattern, "#", left) == re.sub(pattern, "#", right) and re.findall(pattern, left) != re.findall(pattern, right)
 
 
 def adds_support(current: dict, previous: dict) -> bool:

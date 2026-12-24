@@ -1,7 +1,7 @@
 """Restricted remote operations over the existing, single StandaloneSession owner."""
 
+from typing import Callable
 import json
-import re
 import threading
 from typing import cast
 import time
@@ -14,10 +14,7 @@ from .standalone_session import StandaloneSession
 from .network_errors import RequestError as RequestError
 
 
-def _label(value: object) -> str:
-    if not isinstance(value, str) or not re.fullmatch(r"[a-zA-Z0-9._:-]{1,128}", value):
-        raise RequestError(400, "invalid_identifier")
-    return value
+from .network_access import _label, authorize as authorize
 
 
 def _text(payload: dict, field: str, maximum: int, *, empty: bool = False) -> str:
@@ -27,22 +24,11 @@ def _text(payload: dict, field: str, maximum: int, *, empty: bool = False) -> st
     return value
 
 
-def authorize(grants_path: str | Path, fingerprint: str, namespace: str, permission: str) -> list[str]:
-    # Read each time so atomic grant replacement takes effect on the next request.
-    """Resolve the certificate fingerprint to client and agent identities after checking the namespace permission."""
-    try:
-        grants = json.loads(Path(grants_path).read_text("utf-8"))
-        grant = grants["clients"].get(fingerprint)
-        if (
-            not isinstance(grant, dict)
-            or namespace != grant.get("namespace")
-            or not isinstance(grant.get("permissions"), list)
-            or permission not in grant["permissions"]
-        ):
-            raise RequestError(403, "access_denied")
-        return [_label(grant["client"]), _label(grant["agent"])]
-    except (OSError, ValueError, TypeError, KeyError, AttributeError):
-        raise RequestError(403, "access_denied") from None
+def _report_fields(request: dict) -> dict:
+    payload: dict = {field: _text(request, field, limit) for field, limit in (("outcome", 16), ("journal", 131072), ("result", 131072))}
+    if payload["outcome"] not in {"success", "failure", "unknown", "interrupted"}:
+        raise RequestError(400, "invalid_outcome")
+    return payload
 
 
 def _publication_receipt(publication: dict, original: list[str] | None = None, slots: list[dict] | None = None) -> dict:
@@ -75,7 +61,8 @@ def _publication_receipt(publication: dict, original: list[str] | None = None, s
 
 _FIELDS = {
     "open": {"text", "deadline", "class_hint", "done_criteria"},
-    "query": {"query", "budget"},
+    "query": {"query", "budget", "guidance"},
+    "clarify_address": {"borrow_id", "revision", "clarification_id", "choice_id"},
     "retry_encoding": {"recovery_id"},
     "answer_clarification": {"clarification_id", "answer", "answer_kind"},
     "report": {
@@ -98,6 +85,7 @@ _FIELDS = {
 _PERMISSIONS = {
     "open": "read",
     "query": "read",
+    "clarify_address": "guidance",
     "retry_encoding": "read",
     "answer_clarification": "read",
     "report": "publish",
@@ -135,6 +123,17 @@ class NetworkOwner:
 
     def release_expired_reads(self) -> list[str]:
         """Close abandoned reads without adjudicating any report or task outcome."""
+        if direct := self.owner.direct:
+            with self.owner._lock, self.owner.service.journal.transaction():
+                return [
+                    row[0]
+                    for row in self.db.execute(
+                        """UPDATE fa_tasks AS t SET state='closed' FROM standalone_task_limits AS l
+                           WHERE t.lane=? AND t.sid=? AND t.state='running' AND l.deadline<=?
+                           AND l.task_key=t.task_key AND l.session_id=t.sid RETURNING t.task_key""",
+                        (direct.lane, self.sid, time.time()),
+                    ).fetchall()
+                ]
         if self.db.execute("SELECT 1 FROM blocking_stages LIMIT 1").fetchone():
             return []
         keys = self.db.execute(
@@ -156,6 +155,12 @@ class NetworkOwner:
             return None
         principal = authorize(self.grants_path, fingerprint, self.namespace, "publish")
         op = digest([[self.namespace, *principal], _label(request["operation"])])
+        if self.owner.direct:
+            with self.owner._lock:
+                receipt = self.owner.direct.receipt(op)
+                if principal != authorize(self.grants_path, fingerprint, self.namespace, "publish"):
+                    raise RequestError(403, "access_denied")
+                return receipt
         with self._cache_lock:
             body = self._committed.get(op)
         if body is not None:
@@ -288,8 +293,47 @@ class NetworkOwner:
             raise RequestError(409, "close_requires_reconciliation")
         return {"state": "closed", "receipt": event[0], "learning": False, "assessed": False}
 
+    def work_order(self, fingerprint: str, *, session: str, task: str, fields: dict, values: object, details: str = "") -> Callable[..., dict]:
+        """Bind one trusted host contract to an authenticated task, across every dispatch.
+
+        Invoke the returned callable with ("open", deadline=..., class_hint=...),
+        then ("query", ...), ("report", ...) etc. There is no client override for
+        a contract or a memory policy. The host still has to observe real inputs.
+        """
+        from ..experience.work_order import WorkContract, WorkOrder, owner_request
+
+        order = WorkOrder.from_fields(fields)
+        if not isinstance(order, WorkContract):
+            raise ValueError("expected_work_order_v2")
+        text = order.bind(values, details)
+        namespace = self.namespace
+        session, task = _label(session), _label(task)
+
+        def send(action: str, **payload: object) -> dict:
+            if action not in {"open", "query", "observation", "clarify_address", "retry_encoding", "answer_clarification", "report", "close"}:
+                raise RequestError(400, "invalid_order_action")
+            if {"namespace", "session", "task", "text"} & payload.keys():
+                raise RequestError(400, "work_order_identity_is_fixed")
+            if action == "open":
+                payload["text"] = text
+            with owner_request(text, order=order):
+                return self.dispatch(fingerprint, dict(action=action, namespace=namespace, session=session, task=task, **payload))
+
+        return send
+
     def dispatch(self, fingerprint: str, request: dict, *, expected_reader: tuple[str, ...] | None = None) -> dict:
         """Authorize and route a network operation using the authenticated certificate fingerprint."""
+        from .fact_sharing import dispatch_scope
+        from ..core.decision_policy import decision_mode
+
+        from contextlib import nullcontext
+
+        with self.owner._lock:
+            sharing = nullcontext() if self.owner.direct else dispatch_scope(self, fingerprint, request)
+            with decision_mode(self.owner.memory_mode), sharing:
+                return NetworkOwner._dispatch(self, fingerprint, request, expected_reader=expected_reader)
+
+    def _dispatch(self, fingerprint: str, request: dict, *, expected_reader: tuple[str, ...] | None = None) -> dict:
         if not isinstance(request, dict):
             raise RequestError(400, "invalid_request")
         action, namespace = request.get("action"), request.get("namespace")
@@ -297,7 +341,11 @@ class NetworkOwner:
             raise RequestError(403, "access_denied")
         if not isinstance(action, str) or action not in _FIELDS:
             raise RequestError(400, "invalid_action")
-        principal = authorize(self.grants_path, fingerprint, namespace, _PERMISSIONS[action])
+        if action == "query" and type(request.get("guidance", False)) is not bool:
+            raise RequestError(400, "invalid_guidance")
+        guided = action == "clarify_address" or (action == "query" and request.get("guidance") is True)
+        permission = "guidance" if guided else _PERMISSIONS[action]
+        principal = authorize(self.grants_path, fingerprint, namespace, permission)
         if expected_reader is not None and (action != "query" or tuple(principal) != expected_reader):
             raise RequestError(403, "access_denied")
         if self.namespace != namespace:
@@ -306,10 +354,58 @@ class NetworkOwner:
         if action == "open":
             self.release_expired_reads()
         fields = {"action", "namespace"} | _FIELDS[action]
-        if action in {"open", "query", "retry_encoding", "answer_clarification", "report", "close", "observation"}:
+        if action in {"open", "query", "clarify_address", "retry_encoding", "answer_clarification", "report", "close", "observation"}:
             fields.update(("session", "task"))
         if request.keys() - fields:
             raise RequestError(400, "unexpected_field")
+        direct = self.owner.direct
+        if direct:
+
+            def recheck() -> None:
+                if principal != authorize(self.grants_path, fingerprint, namespace, permission):
+                    raise RequestError(403, "access_denied")
+
+            if action == "revoke":
+                return direct.revoke(_label(request.get("artifact")), _text(request, "reason", 2000))
+            if action == "receipt":
+                with self.owner._lock:
+                    found = direct.receipt(digest([scope, _label(request.get("operation"))]))
+                if found is None:
+                    raise RequestError(404, "unknown_operation")
+                recheck()
+                return found
+            if action != "open":
+                key = "net-" + digest([scope, _label(request.get("session")), _label(request.get("task"))])
+                if action == "close":
+                    return direct.close(key)
+                if self._expired(key) and action != "report":
+                    raise RequestError(410, "task_expired")
+                if action == "query":
+                    query = _text(request, "query", 16384, empty=True) if "query" in request else None
+                    result = self.owner.query(key, budget=request.get("budget", 6000), query=query)
+                    recheck()
+                    return result
+                if action == "answer_clarification" and direct.mode == "solo":
+                    with self.owner._work(key):
+                        response = direct.answer_clarification(
+                            key, _label(request.get("clarification_id")), request.get("answer"), request.get("answer_kind"), recheck
+                        )
+                    recheck()
+                    return response
+                if action == "report":
+                    _report_fields(request)
+                    op = digest([scope, _label(request.get("operation"))])
+                    with self.owner._lock:
+                        existing = direct.report_receipt(key, op, request)
+                        resuming = direct.mode == "solo" and ("clarification_id" in request or "clarification_answer" in request)
+                        if existing is not None and not resuming:
+                            recheck()
+                            return existing
+                        if existing is None and self._expired(key):
+                            raise RequestError(410, "task_expired")
+                        with self.owner._work(key):
+                            return direct.report(key, op, request, recheck)
+                raise RequestError(400, "not_available_in_fa_mode")
         if action == "revoke":
             from ..experience import memory
 
@@ -337,7 +433,7 @@ class NetworkOwner:
             ):
                 raise RequestError(400, "invalid_signed_observation")
             return self.owner.accept_host_event(signed)
-        if action in {"query", "retry_encoding", "answer_clarification"} and self._expired(task):
+        if action in {"query", "clarify_address", "retry_encoding", "answer_clarification"} and self._expired(task):
             raise RequestError(410, "task_expired")
         if action == "open":
             deadline = request.get("deadline")
@@ -364,10 +460,40 @@ class NetworkOwner:
                 "experience_request": result.get("experience_request", {}),
                 "observation_scope": {"namespace": self.namespace, "session_id": self.sid, "task_key": task},
             }
+        if action == "clarify_address":
+            from . import network_guidance
+
+            with self.owner._lock:
+                response = network_guidance.resume(self, task, request, digest([fingerprint, principal]))
+                if principal != authorize(self.grants_path, fingerprint, namespace, permission):
+                    raise RequestError(403, "access_denied")
+                return response
         if action == "answer_clarification":
             from ..core.decision_policy import answer_kind
             from .fact_recall import resume
 
+            cid = _label(request.get("clarification_id"))
+            if cid.startswith("fa-read-"):
+                from . import read_dialogue
+
+                with self.owner._lock:
+                    context = read_dialogue.lookup(self.owner, task, cid)
+                    bound = self.db.execute(
+                        "SELECT 1 FROM events WHERE event_id=? AND session_id=? AND task_key=? AND kind='fa_read_guidance'",
+                        ("fa-guidance:" + digest([cid, fingerprint, principal]), self.sid, task),
+                    ).fetchone()
+                    if bound:
+                        permission = "guidance"
+                        if principal != authorize(self.grants_path, fingerprint, namespace, permission):
+                            raise RequestError(403, "access_denied")
+                        context["guidance"] = digest([fingerprint, principal])
+                    result = self.owner.answer_clarification(task, clarification_id=cid, answer=request.get("answer"), answer_kind=request.get("answer_kind"))
+                    response = self._validated_delivery(task, result, **context)
+                    if bound and response.get("state") == "clarification_required":
+                        self._bind_question(task, response, fingerprint, principal)
+                if principal != authorize(self.grants_path, fingerprint, namespace, permission):
+                    raise RequestError(403, "access_denied")
+                return response
             kind = request.get("answer_kind")
             if "answer" not in request and kind in ("unknown", "decline"):
                 answer = kind
@@ -393,17 +519,36 @@ class NetworkOwner:
             # the very same snapshot. A different question cannot inherit that intent.
             if query is not None and (not query.strip() or query == self.owner.service.session_task(self.sid, task)["envelope"]["text"]):
                 query = None
-            result = self.owner.query(task, query=query, budget=budget)
-            response = self._validated_delivery(task, result, budget=budget, query=query)
-            if principal != authorize(self.grants_path, fingerprint, namespace, "read"):
+            with self.owner._lock:
+                result = self.owner.query(task, query=query, budget=budget)
+                if guided and result.get("state") == "clarification_required":
+                    self._bind_question(task, result, fingerprint, principal)
+                response = self._validated_delivery(task, result, budget=budget, query=query, guidance=digest([fingerprint, principal]) if guided else "")
+            if principal != authorize(self.grants_path, fingerprint, namespace, permission):
                 raise RequestError(403, "access_denied")
             return response
         return self._report(op, task, request, grant=digest([fingerprint, principal]))
 
-    def _validated_delivery(self, task: str, result: dict, *, budget: int | None = None, query: str | None = None) -> dict:
+    def _bind_question(self, task: str, result: dict, fingerprint: str, principal: list[str]) -> None:
+        cid = result["clarification_id"]
+        eid = "fa-guidance:" + digest([cid, fingerprint, principal])
+        self.owner.service._event(eid, self.sid, task, "fa_read_guidance", dict(clarification_id=cid))
+
+    def _validated_delivery(self, task: str, result: dict, *, budget: int | None = None, query: str | None = None, guidance: str = "") -> dict:
+        if result.get("state") in {"clarification_required", "declined", "cancelled"}:
+            if self._expired(task):
+                raise RequestError(410, "task_expired")
+            return result
         saved = self.owner.service.session_task(self.sid, task)
-        reply = self._delivery(result, saved["situation"])
-        if budget is not None and self.owner.config.get("recall_advice") is True and not reply["artifacts"]:
+        from . import network_guidance
+
+        pending = bool(guidance and network_guidance.pending(saved, result))
+        reply = self._delivery(result, saved["situation"], guidance=pending)
+        if result.get("review_candidates"):
+            reply["review_candidates"] = result["review_candidates"]
+        if result.get("fa_read"):
+            reply["fa_read"] = result["fa_read"]
+        if not pending and budget is not None and self.owner.config.get("recall_advice") is True and not reply["artifacts"]:
             from .recall_advice import recall
 
             from ..core.read_policy import single_read
@@ -421,6 +566,8 @@ class NetworkOwner:
             if reply["advisories"]:
                 reply["ready_to_execute"] = False
                 reply["complete_for_known_graph"] = False
+        if guidance:
+            network_guidance.attach(self, task, saved, result, reply, guidance)
         if self._expired(task):
             self._close(task, "expired_before_network_delivery")
             raise RequestError(410, "task_expired")
@@ -436,7 +583,7 @@ class NetworkOwner:
         return dict(reply, delivery_decision="yes" if reply.get("artifacts") or reply.get("advisories") else "no")
 
     @staticmethod
-    def _delivery(result: dict, situation: dict) -> dict:
+    def _delivery(result: dict, situation: dict, *, guidance: bool = False) -> dict:
         from ..experience import beacon_slice, borrows
         from ..storage import database as db
 
@@ -462,7 +609,7 @@ class NetworkOwner:
             lease = db.network_owner_records().active_lease(bid)
             if not lease or lease["closed_at"] is not None or lease["expires_at"] <= time.time():
                 raise RequestError(409, "borrow_no_longer_valid")
-            if not result["artifacts"]:
+            if not result["artifacts"] and not guidance:
                 return {**response, "artifacts": []}
             from ..experience import trajectory
 
@@ -476,8 +623,10 @@ class NetworkOwner:
             original = borrows.delivery_receipt(bid)
             selection = original["request"]
             snapshot = selection.get("refresh_snapshot") or {}
+            trace_now: dict = {}
             live = beacon_slice.slice_for(
                 selection["class_key"],
+                trace=trace_now if guidance else None,
                 situation=situation,
                 budget=selection["budget"],
                 kinds=selection["kinds"],
@@ -490,6 +639,13 @@ class NetworkOwner:
                 ranking_snapshot=snapshot.get("ranking"),
                 address_revision=original["payload"]["selection_trace"].get("address_revision", "") if snapshot else None,
             )
+            if guidance:
+                from .network_guidance import check_live
+
+                check_live(result, trace_now, snapshot)
+                if not result["artifacts"]:
+                    response.pop("execution_plan", None)
+                    return {**response, "artifacts": []}
             live_versions = {(a["id"], a["version"]) for a in live}
             cards = []
             for selected in result["artifacts"]:
@@ -498,7 +654,7 @@ class NetworkOwner:
                     raise RequestError(409, "borrow_no_longer_valid")
                 fields = ("id", "version", "kind", "title", "body", "preconditions", "warning", "via", "content_sha256")
                 card = checked[aid]
-                cards.append({k: card[k] for k in fields if k in card})
+                cards.append(dict({k: card[k] for k in fields if k in card}, origin_mode="bastion"))
             order = {step["artifact_id"]: i for i, step in enumerate(response["execution_plan"]["steps"])}
             if {card["id"] for card in cards} != set(order):
                 raise RequestError(409, "delivery_revision_changed")
@@ -608,9 +764,7 @@ class NetworkOwner:
         return self._report(operation, key, request, grant=meta["grant"], refresh=pin)
 
     def _report(self, op: str, task: str, request: dict, *, grant: str = "", refresh: str = "") -> dict:
-        payload: dict = {field: _text(request, field, limit) for field, limit in (("outcome", 16), ("journal", 131072), ("result", 131072))}
-        if payload["outcome"] not in {"success", "failure", "unknown", "interrupted"}:
-            raise RequestError(400, "invalid_outcome")
+        payload = _report_fields(request)
         from .experience_dialogue import assess
         from ..core.decision_policy import neutral_answer
 

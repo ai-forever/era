@@ -6,9 +6,8 @@ The eligibility check can veto a vote, but can never establish equivalence.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
-from contextvars import ContextVar
+
+from .decision_policy import _SEMANTIC, semantic_review as semantic_review
 from copy import deepcopy
 import re
 
@@ -22,7 +21,7 @@ _LEGACY_POLICY = "independent-read-paraphrase-v1"
 _V2_POLICY = "independent-read-paraphrase-v2/" + VOCABULARY_POLICY
 POLICY = "independent-read-paraphrase-v3/" + VOCABULARY_POLICY
 SEMANTIC_POLICY = "independent-read-semantic-v1/" + VOCABULARY_POLICY
-_SEMANTIC: ContextVar[bool] = ContextVar("era_semantic_read", default=False)
+
 _READ = ("identify", "determine", "find", "retrieve", "locate", "name", "lookup")
 _WORDS = re.compile(r"[a-z]+(?: [a-z]+)*")
 _CONTROL = frozenset(
@@ -34,16 +33,6 @@ _CONTROL = frozenset(
     "create delete send change update remove transfer make write modify replace cancel grant issue revoke approve reject "
     "one two three four five six seven eight nine ten zero single multiple".split()
 )
-
-
-@contextmanager
-def semantic_review(enabled: bool = True) -> Iterator[None]:
-    """Permit final FA arbitration only for the owner's non-executable fact lookup."""
-    token = _SEMANTIC.set(enabled is True)
-    try:
-        yield
-    finally:
-        _SEMANTIC.reset(token)
 
 
 def _eligible(options: list, text: str, state: dict) -> bool:
@@ -248,7 +237,13 @@ def valid(result: dict, receipt: dict) -> bool:
 def is_semantic(situation: dict) -> bool:
     """Recognize the semantic receipt. Callers must also validate the full sealed situation."""
     try:
-        receipt = situation["encoding_evidence"]["review"]["alignment"]
+        review = situation["encoding_evidence"]["review"]
+        if "arbitration" in review:
+            from . import read_arbitration
+
+            receipt = review["arbitration"]
+            return read_arbitration.valid(situation, receipt) and receipt["read_only"]
+        receipt = review["alignment"]
         return receipt.get("policy") == SEMANTIC_POLICY and valid(situation, receipt)
     except (AttributeError, IndexError, KeyError, TypeError, ValueError):
         return False

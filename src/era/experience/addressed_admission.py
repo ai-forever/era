@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 import json
 
+from ..core import decision_policy
 from ..foundation import config
 from ..models.model_role_transport import ModelRole
 from ..storage import database as db
@@ -61,7 +62,15 @@ def _addressed_paid(state: dict, save: Callable[[str, dict], dict], key: str, sy
         # Unlike the legacy long-document path, this does not reset budgets
         # per part. Calls, tokens, cost and deadline stay shared with report.
         with llm.call_scope(request_id="addressed-source:" + state["source_sha256"][:16] + ":" + key, timeout_s=max(0.001, state["deadline_at"] - db.now())):
-            value = llm.ask_role_json(role, "fast", system, user, temperature=0.1, model=model or "")
+            value = llm.ask_role_json(
+                role,
+                "fast",
+                system,
+                user,
+                temperature=0.1,
+                model=model or "",
+                repair_json=not (key.startswith("corpus:") and decision_policy.is_strict()),
+            )
         require_scope_usage(scope)
     except Exception:
         if scope.budget.calls == before:
@@ -290,37 +299,17 @@ def admit_addressed(
 
 def _addressed_corpus_panel(aid: str, journal: str, state: dict, save: Callable[[str, dict], dict]) -> list[dict]:
     """Normal addressed panel contract, with per-call durable continuation."""
-    from . import judges, beacon_relations
+    from . import judges
 
     row = db.judge_records().artifact(aid)
     if row is None:
         raise ValueError("panel_candidate_missing")
-    candidate = dict(row)
-    if not judges._current(candidate) or candidate["status"] != config.ST_NEW:
-        raise ValueError("panel_candidate_ineligible")
-    neighbors = judges.beacon_neighbors(candidate)
-    journal_digest = judges._journal_digest(journal)
-    verdicts = []
-    for name in judges.JUDGE_HARNESSES:
-        model = config.role_models().judges.get(name, config.role_models().fast)
-        revision = judges._vote_revision(name, candidate, neighbors, model, journal_digest)
+
+    def checked_call(name: str, revision: str, system: str, evidence: str, model: str) -> dict:
         key = f"corpus:{aid}:{revision}:{name}"
-        out = _addressed_paid(state, save, key, judges._system(name, True), judges._evidence(name, candidate, journal, neighbors), role="judge", model=model)
-        verdicts.append(
-            {
-                "judge": name,
-                "diagnostic": judges._diagnostic(name, candidate, out),
-                "verdict": "принять" if out.get("verdict") == "принять" else "отклонить",
-                "reason": str(out.get("reason", ""))[:300],
-                "model": model,
-                "relations": beacon_relations.validate_proposals(out.get("relations"), candidate, neighbors),
-                "graph_revision": revision,
-                "reviewed_ids": [n["id"] for n in neighbors],
-                **({"journal_sha256": journal_digest} if name == "practical" else {}),
-                "relation_policy": "two-distinct-harnesses-exact-scope-v1",
-            }
-        )
-    return verdicts
+        return _addressed_paid(state, save, key, system, evidence, role="judge", model=model)
+
+    return judges.prepare_comparison(dict(row), journal, checkpoint_call=checked_call)
 
 
 def publish_addressed(

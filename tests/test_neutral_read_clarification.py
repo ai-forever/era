@@ -10,8 +10,10 @@ profile = prior.profile
 
 @pytest.mark.parametrize("word", ["unknown", "UNKNOWN", " Unknown! ", "не знаю", "Неизвестно", "I don't know"])
 def test_scoped_absence(word):
-    assert not neutral_answer(word)
-    with decision_mode("strict"):
+    assert neutral_answer(word)
+    with decision_mode("soft"):
+        assert not neutral_answer(word)
+    with decision_mode("bastion"):
         assert neutral_answer(word)
         for refusal in ("decline", "skip", "отказ", "known", "unknown value", "unknown; use an answer"):
             assert not neutral_answer(refusal)
@@ -59,10 +61,10 @@ def test_neutral_period_keeps_explicit_scope(profile, monkeypatch):
         return original(n, k, t, oid, system, role, payload, props)
 
     monkeypatch.setattr(fact_review, "_call", answer)
-    for name, mode, word, ok in (("normal", "soft", "unknown", False), ("absent", "strict", "UNKNOWN", True), ("refused", "strict", "decline", False)):
+    for name, mode, word, ok in (("pinned", "soft", "unknown", True), ("absent", "bastion", "UNKNOWN", True), ("refused", "bastion", "decline", False)):
         with decision_mode(mode):
             scope, _, query, reply = prior.lab._open(net, name, prior._QUERY)
-            assert reply["clarification"]["field"] == "period"
+            assert net.owner.memory_mode == "bastion" and reply["clarification"]["field"] == "period"
             req = dict(scope, action="answer_clarification", clarification_id=reply["clarification"]["clarification_id"], answer=word)
             actual = net.dispatch("client", req)
             assert bool(actual["advisories"]) == ok and not actual.get("clarification")

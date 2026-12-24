@@ -1,5 +1,9 @@
 # Evidence, file revisions and generation exams
 
+## Interpret a task in Bastion
+
+By default, the FA and verifier read the original request independently. When their interpretations disagree, the FA sees both findings. It may select one eligible reading in full, seek missing context or reject the request. The worker’s clarification helps interpret the original text. It cannot change a WorkOrder, establish an observation or grant permission. The [network guide](network.md) describes how to answer. Solo uses the FA alone. Anarchy retrieves advice by relevance.
+
 ## Confirm conditions with host observations
 
 An `ask` call can return eligible `slice.artifacts`, `slice.conditional_previews` that need an observation, or a `slice.clarification` with competing intents. The host can bind a tool result to `namespace`, `session_id` and `task_key` and submit a signed event. For an `observation_source`, configure the permitted tool and fact extraction rule in the session journal's `observation-bindings.json`. Era checks the signature, scope and extraction rule. Use the resulting event ID, or pass its signed JSON with `follow-up --observation-file <file> --query <question> --task-key <key>`. Without a host observation source, the worker can still investigate and describe its findings in the report. [Chat workflow](../../skills/era/SKILL.md)

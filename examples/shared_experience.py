@@ -1,7 +1,8 @@
 """Transfer a pagination fix between two SDK sessions using a disposable Era owner.
 
 Era can call paid models and publish to the configured namespace. Both API
-endpoints are local fixtures. No requests are made to a project API.
+endpoints are local fixtures. No requests are made to a project API. The demo
+answers an FA question once with "unknown" when it has no more observations.
 """
 
 import argparse
@@ -55,16 +56,18 @@ def publish(owner, key, opened):
         "limits": "Only use this rule for Forge endpoints with the same pagination contract.",
         "evidence": journal,
     }
-    report = owner.submit_report(
-        key,
-        outcome="success",
-        journal=journal,
-        result=item["result"],
-        positive_experience={"context_id": opened["experience_request"]["context_id"], "items": [item]},
-        publish=True,
-    )
-    if report.get("state") == "clarification_required":
-        print("Clarification requested. No publication confirmed.")
+    draft = {
+        "outcome": "success",
+        "journal": journal,
+        "result": item["result"],
+        "positive_experience": {"context_id": opened["experience_request"]["context_id"], "items": [item]},
+        "publish": True,
+    }
+    report = owner.submit_report(key, **draft)
+    if report.get("state") == "clarification_required" and report.get("clarification_id"):
+        report = owner.submit_report(key, **draft, clarification_id=report["clarification_id"], clarification_answer="unknown")
+    if report.get("state") in {"clarification_required", "declined", "cancelled"}:
+        print("No publication confirmed.", report["state"])
         return set()
     receipt = report["publication_receipt"]
     accepted = {revision(ref) for ref in receipt["accepted_versions"]}
@@ -109,15 +112,26 @@ def demo(config):
                     collect_experience=writer,
                 )
                 reply = owner.query(key)
-                if reply.get("clarification") or (reply.get("availability") or {}).get("status") == "unavailable":
-                    print(f"/{key}: retrieval needs clarification or is unavailable. Stopping.")
+                if reply.get("state") == "clarification_required" and reply.get("phase") == "read":
+                    reply = owner.answer_clarification(key, clarification_id=reply["clarification_id"], answer="unknown")
+                if reply.get("state") in {"clarification_required", "declined", "cancelled"}:
+                    print(f"/{key}: retrieval stopped ({reply['state']}).")
+                    return False
+                recovery = reply.get("encoding_recovery")
+                if (
+                    reply.get("clarification")
+                    or (recovery and recovery.get("status") != "recovered")
+                    or (reply.get("availability") or {}).get("status") == "unavailable"
+                ):
+                    print(f"/{key}: retrieval needs clarification or recovery. Stopping.")
                     return False
                 if writer:
                     accepted = publish(owner, key, opened)
                     if not accepted:
                         return False
                 else:
-                    if not reuse(reply["artifacts"], accepted):
+                    cards = reply["advisories"] if reply.get("memory_mode") in {"solo", "anarchy"} else reply["artifacts"]
+                    if not reuse(cards, accepted):
                         return False
                     owner.submit_report(
                         key,

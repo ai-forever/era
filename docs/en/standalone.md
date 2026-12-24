@@ -6,7 +6,7 @@ Reconnect to the original owner and session. Repeat `clarify_address` with the o
 
 The root action and up to eight subquestions can request additional checks. Once a field has been checked, a later route cannot refresh its lifetime or reverse a missing observation. Use distinct typed field names for distinct subjects. An output choice never supplies an input fact. A partial response with `ready_to_execute=false` is insufficient to execute the full request. Use `model_call_summary` to inspect completed model calls across stages.
 
-The internal panel record includes a `diagnostic` object per vote. A missing or unrecognised reason code becomes `unclassified`. Keep full journal entries and free-text explanations private. A minority vote is distinct from a majority admission and may still be visible as minority material.
+The internal panel record includes a `diagnostic` object per vote. A missing or unrecognised reason code becomes `unclassified`. Keep full journal entries and free-text explanations private. In [Bastion](../../README.md#era-modes), new independent material can enter directly. A related change needs at least two of the three judges’ votes to pass the panel. Solo and Anarchy skip panel review.
 
 Each installation has its own writable memory, model settings and operation journal. Give each independent installation a separate root outside the extracted distribution. Python 3.12 and the packages supplied for your OS are sufficient for offline installation. See the [installation guide](getting-started.md) for installing the wheel and the Codex skill.
 

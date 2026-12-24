@@ -1,3 +1,18 @@
+# Era 0.1.2
+
+## Release candidate for Windows x64
+
+- Owners can switch between [Bastion, Solo and Anarchy](../../README.md#era-modes) between tasks. All modes share one beacon graph and preserve revision origins.
+- In Bastion the FA reviews disagreements with the verifier and can select an eligible interpretation, ask for context or decline. In Solo the FA can question readers and contributors and decides independently.
+- An `unknown` answer ends questioning and lets the FA decide on the available information. Task interpretation and contributor interviews allow two rounds each. Bastion’s separate factual recall allows one follow-up.
+- In all three modes, [WorkOrder](../../README.md#workorder) keeps the task requirements separate from each run’s input. Era can look up a procedure by the same beacon address when the input changes.
+- Document sections use the same vote checks as individual cards. If concurrent changes repeatedly invalidate a publication, Era stops after three attempts and rolls back the incomplete group.
+
+- HTTPS workers retain model providers registered by the owner when the server starts. Each request gets an independent provider context.
+- Invalid text fields in legacy WorkOrders now produce a validation error before a model call.
+- Solo and Anarchy now check the original WorkOrder and its input when a task resumes, including after an owner restart. Use a new task for new input.
+- Network reports in Solo and Anarchy require a valid `outcome` and nonblank `journal` and `result`. Invalid reports leave the task open so the client can correct them and reuse the operation ID.
+
 # Era 0.1.1
 
 ## Installation and diagnostics

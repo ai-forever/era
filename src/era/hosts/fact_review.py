@@ -47,6 +47,12 @@ with issue evidence. Do not abstain. A missing clarification contributes no evid
 def _call(network: _RecallOwner, key: str, task: dict, oid: str, system: str, role: Literal["fa", "verifier"], payload: dict, props: dict) -> dict:
     schema = dict(type="object", properties=props, required=list(props), additionalProperties=False)
     fmt = dict(type="json_schema", json_schema=dict(name=system.splitlines()[0].lower(), strict=True, schema=schema))
+    if system.splitlines()[0].lower() in {"era_shared_observation_v1", "era_fact_check_v1"}:
+        from ..experience.work_order import calendar_convention
+
+        convention = calendar_convention(task.get("envelope", {}).get("text", ""))
+        if convention:
+            system += "\n" + convention
     with network.owner._work(key), network.owner._intake_session(oid) as session, worker_context.task_scope(session, task):
         return llm.ask_role_json(role, "fast", system, canonical(cleaned(payload)), temperature=0.0, repair_json=False, response_format=fmt)
 

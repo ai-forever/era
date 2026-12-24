@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import time
 
 import pytest
 
@@ -12,6 +11,7 @@ from era.experience import borrows, host_steps, memory
 from era.hosts.host_signing import sign_host_event
 from tests import test_catalog_host_evidence as catalog
 from tests import test_signed_step_recovery as lab
+from tests.test_dual_labels_postgres import FinalRead
 
 profile = lab.profile
 pytestmark = lab.pytestmark
@@ -44,70 +44,49 @@ def _publish(owner, text):
     return ref
 
 
-def _readers(model, monkeypatch, case):
-    """Only alter reader responses on the fixture's Local transport. No lookup or receipt mocks."""
+def _readers(model, monkeypatch, case, decision):
+    """Alter only local model traffic. The signed catalogue and lookups stay real."""
     complete = model.complete
-    readings, reviews = [], []
+    audit = FinalRead(model)
 
     def respond(request, *, deadline, is_active):
         system, user = [m["content"] for m in request["messages"][:2]]
-        if "[MANDATORY SOURCE REVIEW]" in system or "[REFERENCE TARGET]" in system:
-            assert is_active() and time.time() < deadline
-            model.counts += 1
-            prompt = json.loads(user)
-            if "[REFERENCE TARGET]" in system:
-                decision = dict(decision="abstain", name="", fragment_id="", action_fragment_id=prompt["action_fragment_id"])
-            else:
-                reviews.append("source" in prompt["binding"])
-                decision = dict(
-                    proposal_sha256=prompt["proposal_sha256"], decision="clarify", source_name="", source_kind="", source_fragment_id="", action_fragment_id=""
-                )
-            return dict(
-                choices=[dict(message=dict(role="assistant", content=json.dumps(decision)), finish_reason="stop")],
-                usage=dict(prompt_tokens=30, completion_tokens=25),
-                _era_transport=dict(backend="openrouter", model=request["model"], status="completed", physical_attempts=None, client_requests=1, cost_usd=None),
-            )
-
+        if "[BASTION FINAL READ]" in system:
+            assert "billing.list_invoices" not in user and "Private attempt" not in user
+            return audit.respond(request, decision, deadline=deadline, is_active=is_active)
         response = complete(request, deadline=deadline, is_active=is_active)
         if "[ФУНКЦИОНАЛЬНАЯ СИТУАЦИЯ]" not in system:
             return response
         message = response["choices"][0]["message"]
         answer = json.loads(message["content"])
         frag = answer["action_fragment_id"]
-        second = bool(len(readings) % 2)
+        second = bool(len(audit.readers) % 2)
         name = "Archive" if case == "different-apps" and second else "Billing"
         kind = "file" if case == "different-kinds" and second else "app"
-        omit = case in ("no-name", "neither") or (case == "omit-fa" and not second) or (case == "omit-verifier" and second)
+        omit = case in ("no-name", "neither") or (case == "omit-fa" and not second) or (case in ("omit-verifier", "split-obligations") and second)
         sources = [] if omit else [dict(kind=kind, name=name, fragment_id=frag)]
-        # For a unilateral omission, equivalent role wording and the exact root as
-        # a subquestion allow the real two independent source reviews to run.
-        same_goal = case in ("omit-fa", "omit-verifier", "different-apps", "different-kinds")
+        same_goal = case in ("omit-fa", "omit-verifier", "split-obligations", "different-apps", "different-kinds")
         goal = "inspect invoices" if second and not same_goal else "review invoices"
         relation = "assistant for requester" if second else "assistant for user"
-        parts = [dict(goal=goal, relation=relation, constraints=[], fragment_id=frag)] if second else []
+        # Cover either reader retaining the whole source + obligation, and a
+        # split where no complete reading can be selected without rewriting.
+        has_part = not second if case == "omit-verifier" else second
+        parts = [dict(goal=goal, relation=relation, constraints=[], fragment_id=frag)] if has_part else []
         answer.update(goal=goal, relation=relation, requested_sources=sources, subquestions=parts)
         if case == "restricted":
             answer.update(constraints=["overdue"], constraint_evidence=[dict(constraint="overdue", fragment_id=frag)])
-        readings.append(sources)
+        audit.record(answer)
         message["content"] = json.dumps(answer)
         return response
 
     monkeypatch.setattr(model, "complete", respond)
-    return readings, reviews
+    return audit
 
 
-def _empty_execution(delivery, fields):
+def _empty_execution(delivery):
     assert delivery["artifacts"] == [] and not delivery.get("execution_plan") and not delivery.get("ready_to_execute")
-    status = delivery["availability"]
-    assert status["status"] == "unavailable" and status["stage"] == "situation_encoding"
-    assert status["error_code"] == "independent_readings_disagree" and status["automatic_retry"] is False
-    assert status["disagreement_fields"] == fields
     native = borrows.delivery_receipt(delivery["borrow_id"])
     assert native["payload"]["artifacts"] == [] and not native["payload"].get("advisories")
-    request = native["request"]
-    assert request["eligible_versions"] == {} and request["query_enabled"] is False and request["query"] == ""
-    pinned = request["refresh_snapshot"]
-    assert all(pinned[key] == {} for key in ("versions", "hashes", "contracts", "source_sections", "weights"))
     return native
 
 
@@ -157,32 +136,41 @@ def test_same_documented_app_preserves_executable_source_conflict(profile, monke
     assert owner.dispatch("client", query) == first
 
 
-def _prepare(profile, monkeypatch, case, text, *, repeat=None):
+def _prepare(profile, monkeypatch, case, text, *, decision, fields, repeat=None):
     create, _, model = profile
     owner = lab._owner(create)
     model.seed = ("invoice", "locate invoice documentation", [], [], "")
     _signed_conditions(model, monkeypatch)
     ref = _publish(owner, text)
-    readings, reviews = _readers(model, monkeypatch, case)
+    audit = _readers(model, monkeypatch, case, decision)
     owner = lab._owner(create)
-    _, opened, query, first = lab._open(owner, "second", text if repeat is None else repeat)
+    request = text if repeat is None else repeat
+    _, opened, query, first = lab._open(owner, "second", request)
     assert opened["experience_request"]["context_id"]
-    assert len(readings) == 2
-    if case in ("omit-fa", "omit-verifier"):
-        assert [bool(x) for x in readings] == [case == "omit-verifier", case == "omit-fa"]
-        assert reviews == [True, False]
-    else:
-        assert not reviews
-    return owner, ref, query, first
+    assert len(audit.readers) == 2
+    ((packet, verdict),) = audit.decisions
+    assert packet["request"] == request and packet["disagreement_fields"] == fields
+    assert verdict["decision"] == first["fa_read"] == decision
+    if case in ("omit-fa", "omit-verifier", "split-obligations"):
+        assert [bool(x["requested_sources"]) for _, x in audit.readers] == [case != "omit-fa", case == "omit-fa"]
+    eligible = [] if case in ("split-obligations", "different-apps", "different-kinds") else ["fa" if case == "omit-verifier" else "verifier"]
+    assert packet["eligible_readings"] == eligible
+    return owner, ref, query, first, opened["observation_scope"]["task_key"], audit
 
 
 @pytest.mark.parametrize("case", ["coordinates", "omit-fa", "omit-verifier"])
 def test_prepare_catalog_advice_across_disagreement_replay_and_revocation(profile, monkeypatch, case):
     create, _, model = profile
-    owner, ref, query, first = _prepare(profile, monkeypatch, case, _TASK)
     fields = _GOAL if case == "coordinates" else _SOURCE
-    frozen = _empty_execution(first, fields)
+    decision = "fa" if case == "omit-verifier" else "verifier"
+    owner, ref, query, first, _, audit = _prepare(profile, monkeypatch, case, _TASK, decision=decision, fields=fields)
+    frozen = _empty_execution(first)
+    assert not first.get("availability")
     assert first["ready_to_execute"] is False and first["complete_for_known_graph"] is False
+    situation = frozen["request"]["situation"]
+    audit.assert_bound(situation)
+    assert situation["source_conflicts"] == {ref["id"]: ref["version"]}
+    assert [s["name"] for s in situation["encoding_evidence"]["review"]["sources"]] == ["Billing"]
     (notice,) = first["advisories"]
     assert (notice["id"], notice["version"]) == (ref["id"], ref["version"])
     assert notice["mode"] == "advice_only" and notice["executable"] is False
@@ -198,8 +186,8 @@ def test_prepare_catalog_advice_across_disagreement_replay_and_revocation(profil
             if restart:
                 owner = lab._owner(create)
             replay = owner.dispatch("client", query)
-            assert replay["borrow_id"] == first["borrow_id"] and replay["availability"] == first["availability"]
-            assert _empty_execution(replay, fields) == frozen
+            assert replay["borrow_id"] == first["borrow_id"] and not replay.get("availability")
+            assert _empty_execution(replay) == frozen
             if revoked:
                 assert replay["advisories"] == []
             else:
@@ -208,13 +196,15 @@ def test_prepare_catalog_advice_across_disagreement_replay_and_revocation(profil
 
     _, _, _, fresh = lab._open(owner, "after-withdrawal", _TASK)
     assert fresh["borrow_id"] != first["borrow_id"] and not fresh["advisories"]
-    _empty_execution(fresh, fields)
+    _empty_execution(fresh)
+    assert len(audit.decisions) == 2
 
 
 @pytest.mark.parametrize(
     "case,text,repeat,fields",
     [
         ("restricted", "Review only overdue invoices in Billing.", None, _GOAL),
+        ("split-obligations", _TASK, None, _SOURCE),
         ("different-apps", "Review invoices in Billing and Archive.", None, _SOURCE),
         ("different-kinds", _TASK, None, _SOURCE),
         ("no-name", "Review the invoices.", None, _GOAL),
@@ -223,8 +213,38 @@ def test_prepare_catalog_advice_across_disagreement_replay_and_revocation(profil
     ],
 )
 def test_disagreement_does_not_authorize_unbound_catalog(profile, monkeypatch, case, text, repeat, fields):
-    owner, _, query, first = _prepare(profile, monkeypatch, case, text, repeat=repeat)
-    frozen = _empty_execution(first, fields)
-    assert first["advisories"] == []
+    create, _, model = profile
+    owner, _, query, first, key, audit = _prepare(profile, monkeypatch, case, text, repeat=repeat, decision="reject", fields=fields)
+    assert first["state"] == "declined" and first["delivery_decision"] == "no"
+    assert first["artifacts"] == first["advisories"] == [] and "borrow_id" not in first
+    assert not first["automatic_retry"] and not first["ready_to_execute"] and not first.get("execution_plan")
+    # The private failure receipt remains empty even for a signed exact repeat.
+    bid = owner.owner.service.session_task(owner.sid, key)["borrow_id"]
+    frozen = borrows.delivery_receipt(bid)
+    audit.assert_blocked(frozen)
+    request = frozen["request"]
+    assert request["eligible_versions"] == {} and request["query_enabled"] is False and request["query"] == ""
+    pinned = request["refresh_snapshot"]
+    assert all(pinned[key] == {} for key in ("versions", "hashes", "contracts", "source_sections", "weights"))
+    calls = model.counts
     assert owner.dispatch("client", query) == first
-    assert _empty_execution(first, fields) == frozen
+    assert lab._owner(create).dispatch("client", query) == first
+    assert borrows.delivery_receipt(bid) == frozen and model.counts == calls
+
+
+def test_final_fa_selection_still_requires_exact_repeat_for_catalog_advice(profile, monkeypatch):
+    owner, ref, query, first, _, audit = _prepare(
+        profile,
+        monkeypatch,
+        "coordinates",
+        _TASK,
+        repeat="Review the recent invoices in Billing.",
+        decision="verifier",
+        fields=_GOAL,
+    )
+    receipt = _empty_execution(first)
+    situation = receipt["request"]["situation"]
+    audit.assert_bound(situation)
+    assert situation["source_conflicts"] == {ref["id"]: ref["version"]}
+    assert first["advisories"] == [] and first["delivery_decision"] == "no"
+    assert owner.dispatch("client", query) == first

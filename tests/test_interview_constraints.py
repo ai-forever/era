@@ -1,11 +1,11 @@
-"""Offline interview tests. A FA stub can ask, never rewrite or publish."""
+"""Offline interviews, including final FA decisions before admission."""
 
 import json
 from copy import deepcopy
 
 import pytest
 
-from era.core import worker_report
+from era.core import decision_policy, worker_report
 from era.experience import experience_intake as intake, host_steps, worker_context
 from era.foundation import worker_frame
 from era.models import llm
@@ -35,7 +35,17 @@ def interview(monkeypatch):
     def ask(role, tier, system, user, **kwargs):
         assert role == "fa" and kwargs["repair_json"] is False
         fmt = llm._strict_response_format(kwargs["response_format"])
-        assert fmt["json_schema"]["name"] == system.splitlines()[0].lower()
+        protocol = system.splitlines()[0]
+        if protocol == "ERA_SOFT_DECISION_V1":
+            # The legacy prompt identifier is distinct from the stable wire schema.
+            assert decision_policy.is_strict() and fmt["json_schema"]["name"] == "era_strict_decision_v1"
+            assert "Do not ask further questions" in system
+            schema = fmt["json_schema"]["schema"]
+            assert schema["required"] == ["decisions"]
+            row = schema["properties"]["decisions"]["items"]
+            assert row["properties"]["decision"]["enum"] == ["accept", "reject"]
+        else:
+            assert fmt["json_schema"]["name"] == protocol.lower()
         assert worker_frame.current()["context_id"] == key
         data = json.loads(user)
         assert data["task"] == task["envelope"]["text"]
@@ -57,10 +67,30 @@ def verdict(*items):
     }
 
 
+def final_verdict(*votes):
+    """One deterministic FA answer per current item, in current order."""
+    rows = []
+    for index, vote in enumerate(votes):
+        assert vote in ("accept", "reject")
+        accepted = vote == "accept"
+        rows.append(
+            dict(
+                item=index,
+                decision=vote,
+                reason="observed" if accepted else "unsupported",
+                basis="The recorded comparison covers this week." if accepted else "The record lacks a matching check.",
+                quote="Compared weekly sums" if accepted else "",
+                relation="none",
+                compared=[],
+            )
+        )
+    return dict(decisions=rows)
+
+
 def test_dynamic_request_and_full_recheck(interview):
     task, args, replies, calls = interview
     prompts = {k: "What applies to this week's " + k + "?" for k in intake.FIELDS}
-    replies.extend([{}, dict(guidance=prompts), verdict({"limits": "unclear"}), verdict({})])
+    replies.extend([{}, dict(guidance=prompts), verdict({"limits": "unclear"}), final_verdict("accept")])
     spec = intake.request(task)
     assert spec["guidance"] == prompts and "correction" in calls[1]
     prior = deepcopy(args["positive_experience"])
@@ -74,6 +104,8 @@ def test_dynamic_request_and_full_recheck(interview):
     assert calls[-1]["previous"] == history and calls[-1]["contract"] == spec
     assert calls[-1]["journal"] == args["journal"] and calls[-1]["positive_experience"] == args["positive_experience"]
     assert done["report_sha256"] != question["report_sha256"]
+    assert done["final_decisions"] == [dict(item=0, decision="accept", reason="observed")]
+    assert len(calls) == 4 and not replies
     history[0]["questions"].clear()
     with pytest.raises(ValueError, match="history_mismatch"):
         intake.review(task, **args, previous=history)
@@ -103,15 +135,36 @@ def test_withdraw_negative_and_decline(interview):
     task, args, replies, calls = interview
     items = args["positive_experience"]["items"]
     items.insert(0, dict(items[0], status="failed"))
-    replies.extend([verdict({"status": "negative"}, {}), verdict({})])
+    replies.extend([verdict({"status": "negative"}, {}), final_verdict("accept")])
     first = intake.review(task, **args)
     assert first["state"] == "rejected"
     history = [dict(first, previous_experience=deepcopy(args["positive_experience"]))]
     del items[0]
-    assert intake.review(task, **args, previous=history)["state"] == "ready"
+    retained = intake.review(task, **args, previous=history)
+    assert retained["state"] == "ready" and retained["questions"] == []
+    assert retained["final_decisions"] == [dict(item=0, decision="accept", reason="observed")]
+    assert calls[-1]["positive_experience"]["items"] == items
     items.clear()
     assert intake.review(task, **args, previous=history)["state"] == "declined"
     assert len(calls) == 2
+
+
+@pytest.mark.parametrize("field", ["check", "evidence"])
+def test_bastion_unknown_cannot_waive_a_missing_field(interview, field):
+    task, args, replies, calls = interview
+    del args["positive_experience"]["items"][0][field]
+    untouched = deepcopy(args)
+    replies.extend([verdict({field: "missing"}), final_verdict("accept"), final_verdict("reject")])
+    with decision_policy.decision_mode("bastion"):
+        first = intake.review(task, **args)
+        history = [dict(first, previous_experience=deepcopy(args["positive_experience"]))]
+        done = intake.review(task, **args, previous=history, no_additional_input=True)
+    assert done["state"] == "rejected" and done["no_additional_input"] is True
+    assert done["final_decisions"] == [dict(item=0, decision="reject", reason="unsupported")]
+    assert done["questions"] == [] and not done.get("unresolved")
+    assert len(calls) == 3 and not replies and args == untouched
+    assert calls[1]["required_issues"] == [{field: "missing"}] and "final_review" in calls[1]
+    assert "correction" not in calls[1] and "correction" in calls[2]
 
 
 def test_reject_semantic_negative_despite_formal_status(interview):

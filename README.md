@@ -1,21 +1,27 @@
-# Era 0.1.1
+# Era 0.1.2
+
+[Quick start](#quick-start) · [Era modes](#era-modes) · [WorkOrder](#workorder) · [Integration guide](#integration-guide) · [По-русски](docs/ru/README.md)
 
 **Collective experience for AI agents**
 
 ![A Foundation Agent coordinates the crane operator and the crews guiding a prefabricated frame into position on a tower.](assets/era-cover.png)
 
-Era stores the artifacts of agent work as versioned knowledge, skills and tool contracts. A contributor submits an artifact to an owner. The Foundation Agent (FA) reviews its meaning and applicability. A worker can retrieve the accepted revision in a later session or on another machine. One worker can borrow an artifact and later contribute a new one. The Foundation Agent reviews the exchange on behalf of the owner.
+Era lets agents share what they learn across sessions and machines. It stores each contribution as a versioned piece of knowledge, a skill or a tool contract. The owner chooses how the Foundation Agent (FA) reviews contributions and selects material for the next task.
+
+**New in 0.1.2** — Choose [Bastion, Solo or Anarchy](#era-modes) for the entire installation, including network clients. Use a [WorkOrder](#workorder) to reuse a procedure with new inputs while keeping the criterion for success fixed.
+
+**Upgrading from 0.1.1?** Keep the original build and profile together. This release does not migrate existing profiles. [Set up a separate owner](docs/en/getting-started.md#existing-owner) to try 0.1.2.
 
 ## Quick start
 
 [Русская инструкция](docs/ru/INSTALL.md) · [Changelog](docs/en/CHANGELOG.md) · [Platform requirements](docs/en/platforms.md) · [Existing owner](docs/en/getting-started.md#existing-owner)
 
-Use 64-bit CPython 3.12 with venv and ensurepip on Windows x64, Linux x86-64 (glibc 2.34+) or Apple Silicon (macOS 11+, native arm64). Treat targets without native verification as experimental. [Prepare PostgreSQL 16](docs/en/getting-started.md#prepare-postgresql) and install the Codex CLI for this example. No model call is needed for the checks below.
+Use 64-bit CPython 3.12 with venv and ensurepip. [Prepare PostgreSQL 16](docs/en/getting-started.md#prepare-postgresql) and install the Codex CLI for this example. The installation checks below run without a model call.
 
 ### Get the kit
 
-- **Release ZIP** — If [Releases](https://github.com/ai-forever/era/releases) lists `era-0.1.1.zip`, compare `Get-FileHash .\era-0.1.1.zip -Algorithm SHA256` (PowerShell) or `shasum -a 256 era-0.1.1.zip` (macOS) or `sha256sum era-0.1.1.zip` (Linux) with the published checksum. Extract it into an empty directory and open that directory.
-- **Git or Code → Download ZIP** — These contain source files. [Build from source](docs/en/getting-started.md#build-from-source) first. Run the build commands in the source tree. The offline kit omits `tools/release/`.
+- **Windows x64** — Use the `era-0.1.2.zip` kit. In PowerShell, run `Get-FileHash .\era-0.1.2.zip -Algorithm SHA256` and compare the result with the checksum supplied with the kit. Extract it into an empty directory and open that directory.
+- **Build from source** — A Git checkout or **Code → Download ZIP** contains the source tree. Follow [the build instructions](docs/en/getting-started.md#build-from-source) there to create a universal kit for Windows x64, Linux x86-64 (glibc 2.34+) or Apple Silicon (macOS 11+, native arm64). Treat targets without native verification as experimental. The offline kit omits `tools/release/`.
 
 ### Install a new owner
 
@@ -32,7 +38,7 @@ $config = "$HOME\era-data\owner-session.json"
 & "$HOME\era-env\Scripts\python.exe" -B examples/beacon_contract.py
 ```
 
-**Linux or macOS**
+**Linux or macOS with a compatible kit**
 
 ```sh
 python3.12 -B install.py --check
@@ -45,23 +51,19 @@ config="$HOME/era-data/owner-session.json"
 
 Look for `OFFLINE_VALIDATED` and `"mcp_import_ready": true`. The optional `--check-mcp` tests the FastMCP import. The local example prints `unknown`, `false`, then `true`. These checks do not verify model access.
 
-For automation, add [`--json`](docs/en/getting-started.md#scripted-installation) to the installation command.
+The new owner starts in **Bastion**. [Choose a different mode](#era-modes) before starting a task. For automation, add [`--json`](docs/en/getting-started.md#scripted-installation) to the installation command.
 
 ### Connect Codex
 
-Before the first model call, run `& $era login --config $config` in PowerShell or `"$era" login --config "$config"` in the same POSIX shell. To reuse your current Codex login for the FA only, pass `--codex-use-existing-login` during installation instead. Then [connect your project](docs/en/getting-started.md#install-an-offline-distribution) or try [sharing experience across two sessions](docs/en/getting-started.md#two-sessions).
-
-### Try a bug fix across two sessions
-
-An API client stops at a short page and misses an issue. Session 1 proposes a cursor-based fix. Can a fresh session recover the same revision and use its header to import reviews across an empty page?
-
-The [SDK demo](examples/shared_experience.py) writes to a disposable owner and can incur model charges. [Run the example and interpret the result](docs/en/getting-started.md#two-sessions). Python handles the sample data locally.
+Before the first model call, run `& $era login --config $config` in PowerShell or `"$era" login --config "$config"` in the same POSIX shell. To reuse your current Codex login for the FA only, pass `--codex-use-existing-login` during installation instead. Then [connect your project](docs/en/getting-started.md#install-an-offline-distribution).
 
 ## Storage, retrieval and use
 
 An artifact card holds the content and its provenance. A card can also carry a beacon contract that specifies its functional address, prerequisites, expected results and dependencies. At read time, Era resolves the task against eligible revisions and assembles the material the worker can use. For a factual question it can return a qualified statement drawn from a card.
 
-Delivery identifies the revision the worker received. A subsequent application report records what the worker used and the outcome. Verified applications can influence future ranking, contributor reputation and revision decisions.
+For recurring tasks, a [WorkOrder](#workorder) lets the host describe the goal and success criterion once and supply fresh inputs on each run. All three [modes](#era-modes) support it.
+
+In Bastion, delivery identifies the revision the worker received. A subsequent application report records what the worker used and the outcome. Verified applications can influence future ranking, contributor reputation and revision decisions. Solo and Anarchy return advice. Using advice earns no verified practice credit.
 
 ## Deployment
 
@@ -69,13 +71,13 @@ A native owner serves one namespace. An organization can compose distinct owners
 
 [MIT license](LICENSE)
 
-[Architecture](#architecture) · [Beacon graph](#beacon-memory-as-a-graph) · [FA hierarchy](#organizational-hierarchy-of-foundation-agents) · [Network](#a-network-of-clients-and-one-owner) · [Integration guide](#integration-guide)
+[Architecture](#architecture) · [Era modes](#era-modes) · [Beacon graph](#beacon-memory-as-a-graph) · [WorkOrder](#workorder) · [FA hierarchy](#organizational-hierarchy-of-foundation-agents) · [Network](#a-network-of-clients-and-one-owner) · [Integration guide](#integration-guide)
 
 ## Architecture
 
 ### Experience as an artifact model
 
-**In Era, experience is the collection of reusable artifacts produced or curated through agent work. The three artifact types describe how an agent uses the stored material.**
+**Era stores reusable experience in three kinds of artifacts.**
 
 | Artifact type | Content and consumer | Illustrative artifact |
 | --- | --- | --- |
@@ -85,31 +87,32 @@ A native owner serves one namespace. An organization can compose distinct owners
 
 #### How supporting records relate to the artifact
 
-Task journals, source passages and host observations supply provenance or evidence. The admission decision identifies which version entered memory. A borrow identifies what was delivered. Application reports describe use and verification. These records support the stored artifact and its lifecycle.
+Task journals, source passages and host observations supply provenance or evidence. The publication receipt records which revisions entered memory. In Bastion a borrow identifies what was delivered, and application reports record use and verification. Solo and Anarchy return advice without creating a verified practice record.
 
 A successful task can produce several artifacts of different kinds. A useful verified step in an incomplete task can also justify a narrower contribution. For a tool artifact, the active harness must permit the tool and the runtime must have its implementation before invocation.
 
 ### Roles, identity and authority
 
-**Borrower and contributor are two roles the same worker can take at different stages, even within one task. The Foundation Agent has a separate role on the owner’s side of that exchange.**
+**The same worker can borrow a method and contribute an improvement in a single task. The Foundation Agent reviews the exchange on the owner’s behalf.**
 
 ![The worker panel groups borrower and contributor as roles of the same agent. A separate panel shows the Foundation Agent responsible for owner-side review.](assets/roles.svg)
 
 | Role | Responsibility |
 | --- | --- |
-| Borrower | Retrieves an eligible revision for a task. Reports its actual use and observed outcome. |
-| Contributor | Submits a candidate artifact, its task context and evidence. Answers questions about missing conditions or contradictory observations. |
+| Borrower | Retrieves material for a task. In Bastion the worker can report which revisions it used and what happened. |
+| Contributor | Submits a candidate artifact and its task context. In Bastion and Solo the FA can ask for more information. |
 | Foundation Agent | Interprets the task and the proposed material. Requests clarification or records a semantic decision under its owner’s policy. |
 | Owner | Controls the namespace, model configuration, client grants, journal and publication process. Persists admission and delivery records. |
-| Judge | Supplies an independent vote when the admission path requires a panel. A judge’s vote and the owner’s final receipt have different scopes. |
+| Verifier | In Bastion, independently interprets the task under dual review. During practice verification, checks the evidence that a worker applied a specific revision. |
+| Judge | In Bastion, supplies one independent vote when admission requires a comparison. The owner records the final decision in the publication receipt. |
 
-An agent acts as a borrower when it retrieves a revision. Reporting how that revision worked records its use. If the agent also submits a new artifact for admission, it acts as a contributor. The original revision retains its author. In a worker frame, `fa_agent_id` identifies the assigned worker’s passport.
+The original revision keeps its authorship when another worker improves it. In Bastion, `fa_agent_id` in a worker frame identifies the assigned worker’s passport. In Solo and Anarchy the owner assigns a task identity without a native worker passport.
 
 In a hierarchy, the role is relative to the owner. A domain FA reviews work in its own namespace. When its adapter submits an artifact to a supervisory owner, the domain acts as a contributor in a new exchange. The supervisory FA reviews that submission.
 
 ### Artifact lifecycle
 
-**The owner maintains separate records for task interpretation, publication, delivery and verified application.**
+**The following lifecycle describes Bastion, the default [Era mode](#era-modes). The owner keeps separate records for task interpretation, publication, delivery and verified application.**
 
 ![Read and write clarification loops connect worker tasks to admission, versioned storage, practice verification and owner-controlled evolution.](assets/era-system.svg)
 
@@ -126,7 +129,7 @@ A publication request follows a separate path. The FA reviews candidate material
 | Field or structure | Purpose |
 | --- | --- |
 | `id`, `version`, `kind`, `title`, `body` | Identify a revision and carry the knowledge, skill or tool contract that a worker consumes. |
-| `author_id`, `source_task_id`, `class_key`, `env` | Identify the contributor, originating task and classification. Status, validity and retirement constrain availability. |
+| `author_id`, `source_task_id`, `class_key`, `env` | Record authorship, task and classification. For Solo and Anarchy drafts, `source_task_id` is empty. Follow `beacon_origins` to the source publication. |
 | `preconditions`, `pre_json` | Store the human-readable applicability description and runtime requirements such as a tool or environment. |
 | `beacon_json` | Holds the functional address, typed fact predicates, postcondition IDs and version-pinned dependencies. Optional coverage, claims and observation bindings refine matching and verification. |
 
@@ -136,7 +139,7 @@ Inside the beacon, `address.relation` describes the relationship sought by the t
 
 ### Beacon memory as a graph
 
-**Artifact IDs form nodes in the eligible retrieval graph. Contracts, versioned semantic relationships and observed use supply different kinds of connections.**
+**All three modes share the graph of versioned artifacts and their beacons.** The example below follows Bastion as it selects a skill and the revisions it needs.
 
 ![Skill S21 version 2 requires knowledge K05 version 1 and tool contract T09 version 1. Its supersession of skill S17 version 1 is shown as a separate versioned relationship.](assets/beacon-graph.svg)
 
@@ -144,17 +147,37 @@ Inside the beacon, `address.relation` describes the relationship sought by the t
 
 **Semantic relationships.** An accepted relationship binds source and target IDs and versions, its scope and supporting evidence. Era distinguishes duplication, refinement, exception, supersession, alternative and conflict. Conditions determine which relationships apply to the current situation. A conflict can withhold both revisions.
 
-**Ranking projection.** Era constructs an undirected adjacency over eligible IDs for personalized PageRank. Inputs include eligible dependencies, applicable non-conflict relations and structural links such as co-borrowing. Matched roots and the worker’s eligible verified history seed the calculation. A raw supersession link serves revision management and is excluded from that structural input.
+**Ranking in Bastion.** Era uses personalized PageRank to rank eligible artifacts in an undirected graph. Inputs include eligible dependencies, applicable non-conflict relations and structural links such as co-borrowing. Matched roots and the worker’s eligible verified history seed the calculation. Supersession links affect which versions are eligible but add no weight to this graph.
 
 [Dependency selection](src/era/experience/beacon_slice.py) · [Revision relationships](src/era/experience/beacon_relations.py)
 
+### WorkOrder
+
+**A WorkOrder describes what a worker must achieve and how to check the result.** It is optional in Bastion, Solo and Anarchy. Without one, the FA interprets the task from the worker’s request. For recurring work, the host can supply a stable specification and change just the inputs.
+
+![Two workers use the same WorkOrder. Marks 7, 9 and 7 give two frames on floor 4. A saved grouping method gives three frames for marks 7, 8, 9 and 8 on floor 5.](assets/workorder.svg)
+
+A frame can appear in several photos. Each frame has one stable mark, unique on its floor. On floor 4 the worker counts two frames and shares the method. On floor 5 another worker can retrieve that method and apply it to a new set of photos.
+
+| What carries over? | In the frame example |
+| --- | --- |
+| **WorkOrder** | The host defines the goal, input and output formats, constraints and success criterion. Each run must return the number of distinct frames on one floor. |
+| **Beacon** | The card’s address links the method to that specification. The floor number and observed marks belong to the current run. |
+| **Skill** | The card explains how to group photos by mark and count each group once. Other methods can meet the same specification. |
+
+Changing the floor keeps the same address. Changing the counting rule, the schemas or even the wording of a contract field changes its digest. The [active mode](#era-modes) determines whether the worker receives a matching method. The worker still has to check its result.
+
+[Bind a WorkOrder in Python](#bind-a-workorder-in-python) · [Contract definition](src/era/experience/work_contract.py)
+
 ### Address resolution and delivery
 
-**The selector resolves a task situation against accepted contract metadata before ranking or composition.**
+**Bastion resolves a task situation against accepted contract metadata before ranking or composition.**
 
 ![Task interpretation leads to address resolution, eligibility checking and dependency-complete composition. An ambiguous address can trigger clarification.](assets/retrieval.svg)
 
-**Interpretation.** The default dual read policy obtains independent readings of the goal, relation and constraints. The host can supply structured facts or bind an observation. In the local SDK, an ambiguous address can return a choice that the caller resolves with `StandaloneSession.clarify_address`. The HTTPS operation `answer_clarification` resumes the separate factual recall interview.
+**Interpretation.** By default the FA and verifier independently read the goal, relation and constraints. On a disputed reading the FA can select an eligible interpretation in full, ask for missing context or reject the request. The [arbitration step](src/era/core/read_arbitration.py) preserves the original constraints and any [WorkOrder](#workorder). Eligibility and evidence checks still follow.
+
+**Address choice.** The host can supply structured facts or bind an observation. Resolve an ambiguous address with `StandaloneSession.clarify_address` in the local SDK. On HTTPS, request `guidance=True` with the appropriate grant and return the selected choice through `clarify_address`. Use `answer_clarification` for a reader interview.
 
 **Contract evaluation.** A missing fact or a nonnumeric observation for a numeric threshold yields `unknown`. Equality on ordinary labels checks both type and value. A prerequisite passes only on `true`. The active harness limits the available tools. Scope, conflicts, validity and permissions also constrain delivery.
 
@@ -166,31 +189,31 @@ For factual delivery, preserve the selected statement and its evidence label. Fo
 
 ### Artifact submission and admission
 
-**The contributor proposes experience. The owner checks its evidence and compares the proposal with currently eligible memory, including material outside the contributor’s last query.**
+**In Bastion, the contributor proposes experience. The owner checks its evidence and compares the proposal with currently eligible memory, including material outside the contributor’s last query.**
 
 ![After intake, an eligible new contribution can be admitted directly. Three judges compare a related change or a submission classified as a repeat. A repeat keeps the original card.](assets/05-admission.svg)
 
 #### The contributor’s clarification loop
 
-The owner can return `clarification_required` with questions about the candidate. The contributor resubmits the full updated items under the same task and operation, appending new observations to the journal. Under strict policy the FA can make a final semantic decision on the available evidence. A positive decision advances the proposal to admission.
+When information is missing, the FA can return `clarification_required`. The contributor sends the full revised items under the same task and operation and appends any new observations to the journal. If the contributor has no further information, it can send [an explicit unknown answer](#continue-a-contributor-interview). The FA then decides on the existing record. The interview allows up to two rounds of questions. A positive intake decision advances the item to admission.
 
 #### New, related and repeated submissions
 
 | Submission | Publication route and result |
 | --- | --- |
 | Independent new experience | An eligible first version with no related material, predecessor or required dependency can enter directly. Its receipt shows `novelty="new"` and `panel_called=false`. |
-| A related change | Three judges compare the candidate with existing material. The owner applies its soft or strict vote policy. A revision that passes receives its own admission decision. |
+| A related change | Three judges compare the candidate with existing material. At least two must vote in favor for the change to pass the panel. A revision that passes receives its own admission decision. |
 | A repeat in a new report | Three judges compare the proposal. A skipped duplicate returns `reason="existing_experience"` and the existing `artifact_id`. A repeat-only report has `admitted=[]`. |
 
 For short cards, matching text, functional address and environment can mask a change in a typed prerequisite. Check the admitted revision before relying on the changed condition.
 
-Reading an existing card checks its eligibility for the new task. Replaying a publication operation with the same payload returns its saved receipt. Neither operation repeats admission.
+A new task checks the card’s eligibility again. Replaying a completed operation with the same payload in the original mode returns its saved receipt. Neither action repeats admission.
 
-[Publication](skills/era/references/publication.en.md) · [Admission classifier](src/era/experience/novelty.py) · [Publication and replay tests](tests/test_publication_novelty.py)
+[Publication](skills/era/references/publication.en.md) · [Admission classifier](src/era/experience/novelty.py)
 
 ### Factual recall and clarification
 
-**A reader can ask for one fact from a card. Era can ask a follow-up when the missing context would change the answer.**
+**In Bastion, a reader can ask for one fact from a card. Era can ask a follow-up when missing context would change the answer.**
 
 ![The reader provides a task and answers a clarification. The FA checks the evidence before returning attributed advice.](assets/reader-loop.svg)
 
@@ -204,20 +227,20 @@ The review binds the claim to its subject, value, time, polarity and supporting 
 
 Relay the selected advisory body with its dates, attribution and scope. Preserve `fact_evidence` separately. It distinguishes `probable`, `supported` and `confirmed`. An `attributed` result can have either of the first two evidence levels.
 
-One follow-up is available on this factual path. An explicit decline closes the clarification. An unknown answer adds no evidence. Under strict policy the final `fact_decision` is `yes` or `no`. A negative decision carries a `fact_reason`.
+One follow-up is available on this factual path. An explicit decline closes the clarification. An unknown answer adds no evidence. On a final factual decision, inspect `fact_decision` for `yes` or `no` and `fact_reason` for the reason behind a negative decision.
 
 [Factual recall](src/era/hosts/fact_recall.py)
 
 ### Owner policies and evidence
 
-**Three independent settings govern review effort, the handling of semantic uncertainty and the evidence required for factual delivery.**
+**The owner selects one [memory mode](#era-modes). In Bastion it can also set the read policy and the minimum evidence required for factual delivery.**
 
 ![Probable allows attribution, supported requires a verified origin and confirmed requires independent origins.](assets/08-evidence.svg)
 
 | Owner setting | Available behavior |
 | --- | --- |
+| Memory mode | `bastion` is the default. `solo` delegates admission and retrieval to the FA alone. `anarchy` accepts trusted contributions and searches by relevance. |
 | Read policy | `dual` is the default. `single` is for qualifying, narrow factual questions. `selective` uses dual review when risk or ambiguity requires it. |
-| Decision mode | `soft` is the default and can leave an issue unresolved. `strict` allows the FA to make a final semantic decision subject to the owner’s evidence and permission checks. |
 | Minimum evidence | `probable` allows delivery of an attributed report. `supported` requires an owner-verified origin. `confirmed` requires corroborating origins, including an attributable one. |
 
 In a network interview about a factual contribution, an automatically routed worker class can be missing from the author context. An explicit, applicable `class_hint` on the open request supplies the topic on this path.
@@ -225,20 +248,18 @@ In a network interview about a factual contribution, an automatically routed wor
 A reader may request stronger evidence. Copies of the same source count as one origin. In the authenticated owner request handler, apply the same policy for each relevant request, including a follow-up. Obtain the fingerprint from the verified TLS peer.
 
 ```python
-from era.core.decision_policy import decision_mode
 from era.core.evidence_policy import minimum_evidence
 from era.core.read_policy import read_policy
 
-with decision_mode("strict"), minimum_evidence("supported"):
-    with read_policy("dual"):
-        response = network_owner.dispatch(peer_fingerprint, request)
+with minimum_evidence("supported"), read_policy("dual"):
+    response = network_owner.dispatch(peer_fingerprint, request)
 ```
 
 [Evidence rules](docs/en/evidence.md)
 
 ### Verified practice and social reputation
 
-**Borrowing connects an author’s specific revision to another agent’s task. An attributable, verified outcome can change its future ranking.**
+**In Bastion, borrowing connects an author’s specific revision to another agent’s task. An attributable, verified outcome can change its future ranking.**
 
 ![Retrieval leads to application and practice verification. Verified outcomes feed utility and topic reputation for later queries.](assets/practice-loop.svg)
 
@@ -262,7 +283,7 @@ Two qualifying successes can move a verified card to proven status. Three succes
 
 ### Co-evolution of agents and environments
 
-**Era evaluates candidate worker configurations and candidate environment harnesses through separate controlled comparisons.**
+**In Bastion, Era tests changes to workers and their environments separately.**
 
 ![A worker candidate is tested with the harness fixed. A harness candidate is tested with a fixed reference worker in each active class.](assets/coevolution.svg)
 
@@ -276,7 +297,7 @@ A harness defines the available tools, limits and interventions for an environme
 
 #### Promotion criteria
 
-Paired trials check task-level and aggregate non-regression. A split can require another trial. Changed inputs block deployment. Equal positive performance can pass. Two zero scores give no usable signal for a worker replacement. The unit of change is a versioned worker configuration or harness. The worker passport exposes the model tier and the IDs and versions of the artifacts used to assemble the configuration.
+Paired trials check for regressions on individual tasks and across the full set. Mixed results can require another trial. Changed inputs block deployment. Equal positive performance can pass. Two zero scores give no usable signal for a worker replacement. The unit of change is a versioned worker configuration or harness. The worker passport exposes the model tier and the IDs and versions of the artifacts used to assemble the configuration.
 
 [Worker generation](src/era/experience/fa_generations.py) · [Environment evolution](src/era/experience/envs.py)
 
@@ -286,7 +307,7 @@ Paired trials check task-level and aggregate non-regression. A split can require
 
 #### Triggers and controls
 
-When the model budget allows, a maintenance cycle can evaluate a flagged worker or one with enough completed borrows eligible for learning. The default threshold is five such borrows since the worker generation was created. Regular cycles run at least 30 minutes apart and evaluate up to two generations each. Three eligible failures since the current harness was created can trigger a harness review.
+When the model budget allows, a maintenance cycle can evaluate a flagged worker or one with enough completed borrows eligible for learning. The default threshold is five such borrows since the worker generation was created. Regular cycles run at least 30 minutes apart and evaluate up to two generations each. Three failures recorded since the current harness was created can trigger a harness review if each permits learning and records a mismatch.
 
 Frozen profiles skip mutation. Register tasks for the appropriate class and environment. Independent held-out tasks support worker comparisons, while working tasks support harness comparisons. The proposed change becomes active only after the relevant checks pass.
 
@@ -319,7 +340,7 @@ Persist the operation ID with the request so a retry can recover the same operat
 | Use | What to store | What a reader checks |
 | --- | --- | --- |
 | Procedural reuse | A method with its expected inputs, limits, dependencies and result check. | Whether current prerequisites and scope match. |
-| Factual recall | A bounded claim and supporting words, with source, date and qualification. | Whether the subject and value match and the evidence meets the owner’s minimum. |
+| Factual recall | A bounded claim and supporting words, with source, date and qualification. | Whether the subject and value match and the evidence meets the owner’s minimum in Bastion. |
 | Step-level transfer | An observed operation, its result and the version of the interface used. | Whether the observation covers the proposed step and the interface still applies. |
 | Operational recovery | The procedure and identifiers needed to inspect an earlier operation. | Current state and the original receipt before taking another action. |
 
@@ -333,9 +354,9 @@ Multiple clients can use an owner’s namespace from different machines. Client 
 
 ![Two machines use separate TLS client identities. Both connect to one owner, where the database, journal and model access reside.](assets/network-hosts.svg)
 
-**Machine A** opens a task with its session key, task key and absolute deadline, then queries the owner. After completing the work, A submits the outcome and any proposed experience under an operation ID. The owner can ask for clarification, run admission and return accepted IDs and versions.
+**Machine A** opens a task with its session key, task key and absolute deadline, then queries the owner. After completing the work, A submits the outcome and any proposed experience under an operation ID. The owner applies the active mode’s admission rules and returns the admitted IDs and versions.
 
-**Machine B** opens its own task, queries the same namespace and gets revisions that qualify for B’s situation. Consequently, A’s publication receipt and B’s delivery can differ. The intersection of their ID/version pairs measures which contributions crossed this boundary. A single client with both read and publish grants can be a borrower and a contributor in the same task.
+**Machine B** opens a different task in the same namespace. Compare A’s admitted ID/version pairs with B’s `artifacts` for delivered material and `advisories` for advice. A match establishes delivery of that revision. If another revision carries an addition, trace its lineage separately. Entries in `review_candidates` expose metadata for review and do not establish that B received the text.
 
 #### What actually crosses the wire
 
@@ -370,16 +391,16 @@ The native network interface provides per-owner task, query, report and receipt 
 | Assign and bind | The application assigns a subtask. The child-side adapter authenticates to the parent owner, opens a task with its session, task key and absolute deadline, then queries the parent context. |
 | Execute locally | The child FA opens or routes the local task in its own owner. Its workers retrieve local artifacts, perform the work and record the result and supporting revisions. |
 | Submit upward | The adapter checks disclosure scope and sends a report under a stable upstream operation ID. A structured submission uses the receiving task’s `context_id` and the approved proposal fields. |
-| Clarify | If the parent returns `clarification_required`, the adapter routes the questions to the responsible child. It resubmits the full revised items under the same operation with the latest clarification ID and an append-only journal. |
-| Confirm and reconcile | The adapter records the parent’s decision and any admitted ID/version pairs. If a publication reply is lost, it requests `receipt` under the same publisher identity and operation ID. |
+| Clarify | Follow the receiving owner’s mode. In Bastion, return the revised items and append observations to the journal. In Solo, keep the report unchanged and add only the latest clarification ID and answer. Anarchy skips the interview. |
+| Confirm and reconcile | The adapter records the parent’s decision and any admitted ID/version pairs. If a publication reply is lost, it requests `receipt` in the original mode under the same publisher identity and operation ID. |
 
-Keep an integration ledger keyed by origin owner, namespace, artifact ID, version, content digest and destination owner. It links local provenance to upstream task and publication receipts. Use it to suppress repeated transfers, retain lineage across levels and identify downstream revisions when a source changes. The receiving FA still assesses applicability and evidence. Copies reaching the supervisor through two branches have a common origin.
+Keep an integration ledger keyed by origin owner, namespace, artifact ID, version, content digest and destination owner. It links local provenance to upstream task and publication receipts. Use it to suppress repeated transfers, retain lineage across levels and identify downstream revisions when a source changes. The receiving owner applies its own [admission rules](#era-modes). Copies reaching the supervisor through two branches have a common origin.
 
 [Owner grants and receipts](src/era/hosts/network_owner.py)
 
 ### Worker activity and verified artifact use
 
-**The owner can reconstruct what a worker borrowed, which revision it applied and how that use was assessed. Those records can also influence the next query.**
+**In Bastion, the owner can reconstruct what a worker borrowed, which revision it applied and how that use was assessed. Those records can also influence the next query.**
 
 ![A worker’s task links to a versioned borrow and an application report. Successful verified material can seed its later eligible queries.](assets/agent-history.svg)
 
@@ -392,7 +413,7 @@ Keep an integration ledger keyed by origin owner, namespace, artifact ID, versio
 
 #### Identity scopes
 
-The network grant identifies a client and agent at the transport boundary. A native worker ID identifies the worker assigned to a task. An author ID credits a contribution. A session, task, borrow and operation each identify a different event or scope. Two client certificates can lead to the same native worker assignment. Use the owner’s recorded task assignment to identify the borrower and attribute its use.
+The network grant identifies a client and agent at the transport boundary. In Bastion, a native worker ID identifies the worker assigned to a task. An author ID credits a contribution. A session, task, borrow and operation each identify a different event or scope. Two client certificates can lead to the same native worker assignment. Use the owner’s recorded task assignment to identify the borrower and attribute its use.
 
 This view covers recorded Era interactions. A worker’s activity elsewhere requires its own observations. Ordinary read clients receive task-scoped replies. The activity view shown later uses authorized owner access.
 
@@ -408,7 +429,7 @@ This view covers recorded Era interactions. A worker’s activity elsewhere requ
 | --- | --- |
 | Connection | Mutual TLS authenticates the peer certificates. The client verifies the owner’s chain and endpoint name. The owner requires a client certificate and configured trust anchor. |
 | Operation | The certificate fingerprint selects the grant. The namespace and operation permission must match. Grant changes take effect on subsequent requests. |
-| Task and evidence | The task scope, deadline, accepted revision, current evidence and applicable conditions constrain delivery. A signed host observation is checked against its permitted source and task binding. |
+| Task and evidence | The task scope, deadline, accepted revision, current evidence and applicable conditions constrain delivery. In Bastion a signed host observation is checked against its permitted source and task binding. |
 | Execution | The active harness bounds callable tools. Where the host uses an approval gate for an external write or send, the proposed action needs its own valid decision. A factual advisory grants no execution authority. |
 | Withdrawal and recovery | The owner journals a publication decision and can revoke a revision. A prior publication receipt describes its historical outcome. A withdrawn borrow can become invalid on replay. |
 
@@ -416,28 +437,39 @@ Protect the owner’s database credentials, administrative grant file and certif
 
 [Network boundary](src/era/hosts/network.py) · [Owner grants](src/era/hosts/network_owner.py) · [Action approvals](src/era/experience/gates.py)
 
-### Soft and strict decision policies
+### Era modes
 
-**The owner defaults to `soft`. Strict mode changes how the FA settles semantic uncertainty while preserving the owner’s permission and evidence checks.**
+**One owner runs one mode at a time. All three modes use the same beacon graph.** Choose how much review a contribution needs and how the FA selects material for the next worker.
 
-![Soft can retain a minority view. Strict can produce a final FA decision and rejects a single positive panel vote.](assets/decision-modes.svg)
+![One Foundation Agent follows three possible paths for writing and reading the same beacon memory in Bastion, Solo and Anarchy.](assets/era-modes.svg)
 
-| Decision point | Soft | Strict |
+| Mode | Admission | Retrieval |
 | --- | --- | --- |
-| Writer follow-up | Can ask again, reject or leave uncertainty unresolved. | FA can accept or reject each proposal based on the record. An accepted item advances to admission. |
-| Explicit unknown | Ends factual read clarification. The report shortcut for an explicit unknown answer is unavailable. | Adds no evidence. The FA can decide from evidence already on record. Explicit refusal ends read clarification. |
-| One of three judges votes yes | Keeps a minority version, potentially readable subject to eligibility checks. | Rejects the proposal. Two or three positive votes can admit it in either mode. Zero positive votes reject it in both. |
-| Meaning at read time | Unresolved semantic support can produce `needs_evidence`. | Eligible semantic objections or paraphrases can receive final FA review. On the factual path inspect `fact_decision` and, for a negative decision, `fact_reason`. |
+| **Bastion** · default | The FA reviews the evidence and can question the author. Eligible new contributions can enter directly. Three judges compare related changes and repeats. A change needs two votes. A duplicate keeps the original card. | By default the FA and verifier read the task independently. If they disagree, the FA can choose an eligible interpretation, ask for context or decline. Era checks contracts, dependencies and evidence before delivery. |
+| **Solo** · FA review | The FA alone accepts or rejects each proposal. It can ask the author for missing context. | The FA can question the reader, assess relevance and reliability, return advice or withhold it. |
+| **Anarchy** · trusted imports | The FA classifies each valid contribution as `new`, `copy` or `addition` and stores it without a quality vote or interview. | The FA searches by meaning. Matching cards come back as advice without a reliability check. |
 
-A pending question or a transport failure has its own state. The minimum evidence level, scope, polarity, literal support and withdrawal still govern factual delivery. For confirmed facts the resolver checks corroborating lineages, including an attributable origin. Reputation alone cannot promote a claim to confirmed.
+In Bastion and Solo, a worker who cannot answer can reply `unknown`. The FA then decides on the available information. Contributor interviews and task interpretation interviews allow at most two rounds of questions. [Bastion factual recall](#factual-recall-and-clarification) has a separate limit of one follow-up. A timeout or a pending question leaves the decision unconfirmed.
 
-The owner selects the mode in its Python execution context. `recall_advice` is a separate initialization option. Choosing strict does not enable factual recall on a network owner by itself.
+#### Switch between tasks
 
-[Decision mode](src/era/core/decision_policy.py) · [Evidence floor](src/era/core/evidence_policy.py)
+Finish open tasks, resolve pending reports and save their receipts. Receipts belong to the mode that recorded them. Stop the client or service holding the owner profile before using the terminal. With the variables from [Quick start](#quick-start), switch this owner to Solo in PowerShell.
 
-### Modules and operating modes
+```powershell
+& $era switch-memory-mode --config $config --memory-mode solo
+```
 
-**Choose the component that owns the state or decision you need.**
+In a POSIX shell, run `"$era" switch-memory-mode --config "$config" --memory-mode solo`. Choose `bastion`, `solo` or `anarchy`. An idle SDK owner can call `owner.switch_memory_mode("solo")`. For a new profile, `era-terminal setup` accepts `--memory-mode`. The owner controls the selection for every client.
+
+#### Follow a contribution across modes
+
+Suppose a team imports a method in Anarchy. Era records a draft with status `fa_unreviewed`. If Solo later accepts an addition, the new revision has status `fa_selected`. A copy keeps the previous text. An addition appends the new material. Inspect `origin_mode`, `origins` and `lineage` to trace the source. In this example `contains_unreviewed` remains true because the chain includes an Anarchy contribution. A false value alone says nothing about Bastion approval.
+
+Switching to Bastion preserves the draft and any previously approved version. A reader may see metadata in `review_candidates` before the draft is eligible for delivery. An authorized owner can inspect `owner.review_source` and resubmit the original item through `owner.reconsider_beacon` with fresh observations from a matching task. The normal admission process applies. A successful review can link a new revision to the original draft or to the reviewed fragment.
+
+[Owner configuration](src/era/hosts/standalone_session.py) · [Shared graph](src/era/hosts/shared_graph.py) · [Solo and Anarchy](src/era/hosts/direct_memory.py) · [Bastion review](#artifact-submission-and-admission)
+
+### Components and entry points
 
 | Component | Role and entry point |
 | --- | --- |
@@ -449,7 +481,7 @@ The owner selects the mode in its Python execution context. `recall_advice` is a
 | Polygon and heartbeat | Polygon evaluates proposed workers and harnesses. Heartbeat checks maintenance status and can run eligible work within the model budget. Frozen profiles skip mutations. |
 | Owner stages | The owner can run, cancel or check a `lifecycle`, `condense`, `revision` or `practice_verification` request. Queue inspection is available for `lifecycle` and `condense`. |
 
-Read policy (`dual`, `single`, `selective`), decision mode (`soft`, `strict`) and minimum factual evidence (`probable`, `supported`, `confirmed`) answer different questions. They can be selected in the same owner execution context.
+The owner applies the [active mode](#era-modes) across tasks and clients. See [Owner policies and evidence](#owner-policies-and-evidence) for Bastion’s read and evidence settings.
 
 [Owner stages](src/era/hosts/owner_stage_cli.py) · [Mindset revisions](src/era/experience/mindset.py)
 
@@ -467,7 +499,7 @@ To share the installation, finish the active local session and start the HTTPS o
 
 Multiple clients can keep tasks open concurrently. The owner processes requests sequentially, so a long model call can delay another request.
 
-Open an existing profile with its original build, database, absolute path and namespace; opening never upgrades it.
+Open an existing profile with its original build, database, absolute path and namespace. This kit does not include a migration for older profiles. Switching modes within a compatible installation is separate from upgrading a profile.
 
 [Setup](docs/en/getting-started.md) · [Network](docs/en/network.md)
 
@@ -503,11 +535,61 @@ This example checks the contract structure and one predicate. The owner checks w
 
 [Runnable contract](examples/beacon_contract.py)
 
+### Bind a WorkOrder in Python
+
+The [frame example](#workorder) uses one contract and two sets of photo marks. Run the following with the installed interpreter. It validates both inputs locally and shows why the host still needs a result check.
+
+```python
+from era.experience.work_contract import FORMAT
+from era.experience.work_order import WorkOrder
+
+fields = {
+    "schema": FORMAT,
+    "goal": "Count installed frames",
+    "relation": "Photos to distinct frame marks",
+    "standard": "FRAME_COUNT", "revision": 1, "operator": "manual",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "floor": {"type": "integer"},
+            "marks": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        },
+        "required": ["floor", "marks"],
+    },
+    "output_schema": {"type": "integer", "minimum": 0},
+    "constraints": [
+        "All photos are from one floor.",
+        "Each frame has one stable mark, unique on that floor.",
+    ],
+    "criterion": "Return the number of distinct frames represented in the photos.",
+}
+order = WorkOrder.from_fields(fields)
+first = {"floor": 4, "marks": ["7", "9", "7"]}
+second = {"floor": 5, "marks": ["7", "8", "9", "8"]}
+assert order.accepts_input(first) and order.accepts_input(second)
+assert order.accepts_output(2) and order.accepts_output(3)
+for run in (first, second):
+    print(run["floor"], len(set(run["marks"])))
+```
+
+The output is `4 2` and `5 3`. Both counts fit the output schema, but only 3 is correct for floor 5. The host must also establish that the marks are stable and unique on that floor.
+
+In a trusted owner adapter, call [`NetworkOwner.work_order`](src/era/hosts/network_owner.py) once per task. Use the authenticated peer fingerprint and a fresh task key. The returned function keeps the contract and the input values bound to each request.
+
+```python
+def bind_floor(network_owner, fingerprint, session, task, values):
+    return network_owner.work_order(
+        fingerprint, session=session, task=task, fields=fields, values=values
+    )
+```
+
+Use that function for `open` with an absolute `deadline`, then `query` and the remaining task actions. When proposing a Bastion procedure, begin its `when` field with `order.anchor` and put the reusable method in `action`. The anchor identifies the specification, so several skills can share it. The owner checks the operator’s availability and the evidence for the result separately.
+
 ### Read a fact over the network
 
 For snippets importing `examples.*`, run Python from the source or kit root with the installed interpreter. The examples are distributed alongside the wheel.
 
-**Open a task, issue a query, answer an optional clarification and relay the selected advisory with its evidence label.**
+**In Bastion, open a task, issue a query, answer an optional factual clarification and relay the selected advisory with its evidence label.**
 
 ```python
 import json
@@ -526,7 +608,9 @@ def recall_with_log(profile, question, path, ask=input):
 
 Use a client profile for the owner. Enable factual advice in a new owner profile with `recall_advice=True` in `era.hosts.standalone_session.initialize`. The default is false. Run `python examples/recall.py CLIENT_PROFILE "QUESTION"` with the installed interpreter. A selected fact prints with its evidence grade. Otherwise the command shows the owner’s reply, including any availability or evidence reason.
 
-The helper closes a completed read, including one that returned no fact. This example makes one query and can answer one factual clarification. Supply one line of up to 240 characters for that answer. It returns an encoding recovery offer in the reply and ends the read without requesting recovery. A client that needs recovery must use `retry_encoding` on the open task before closing it.
+The helper makes one query, handles one factual question in `clarification` and closes the task. Supply one line of up to 240 characters for that answer. A client that needs encoding recovery must use `retry_encoding` on the open task before closing it.
+
+For a task interpretation interview, handle `state="clarification_required"` and `phase="read"` before closing the task. Send `answer_clarification` with the latest `clarification_id` and the worker’s `answer`. A worker can answer `unknown` or explicitly `decline`. Keep the same session and task throughout. The short factual example above handles only the separate factual follow-up.
 
 For recovery across interruptions, pass a fresh log path to `recall_with_log`. It saves each request before sending. If a request raises, inspect the error and its saved body. To recover a missing acknowledgment, replay the identical body with the same client profile while the task is valid. An `open` replay keeps the original session, task, text and absolute deadline.
 
@@ -534,7 +618,7 @@ For recovery across interruptions, pass a fresh log path to `recall_with_log`. I
 
 ### Publication receipts and cross-session delivery
 
-**The SDK records the worker’s report, requests publication when instructed and identifies the versions admitted by the owner.**
+**This Bastion example uses the SDK to record the worker’s report, request publication and identify the versions admitted by the owner.**
 
 ```python
 def publish_method(owner, task_key, journal, result, lesson):
@@ -549,14 +633,17 @@ def publish_method(owner, task_key, journal, result, lesson):
                 for v in receipt["accepted_versions"]}
     return receipt, versions
 
-def matching_versions(owner, task_key, accepted):
-    reply = owner.query(task_key)
+def matching_versions(reply, accepted):
+    if reply.get("state") in {"clarification_required", "declined", "cancelled"}:
+        return None
     delivered = {(v["id"], v["version"])
                  for v in reply["artifacts"]}
     return accepted & delivered
 ```
 
-Query the open task before submitting its report. If the owner requests clarification, respond within the same task before accessing its publication receipt. Use `matching_versions` in a second session with an open, relevant task. The intersection answers a precise question about delivery. The consumer must still verify the result of applying the method.
+Query each task before reporting. If the read returns `clarification_required` with `phase="read"`, answer with `owner.answer_clarification` on the same task and inspect the resulting reply. Stop on `declined` or `cancelled`. If publication needs clarification, complete the [contributor interview](#continue-a-contributor-interview) before reading the receipt.
+
+In the second session pass the final query reply to `matching_versions`. Here `None` means that the read has no final delivery to compare. An empty set means that no accepted version appeared in `artifacts`. A match establishes delivery. Check the outcome of applying the method separately.
 
 | Receipt field | What the caller can establish |
 | --- | --- |
@@ -564,13 +651,15 @@ Query the open task before submitting its report. If the owner requests clarific
 | `publication_requested` | The worker asked the owner to assess the contribution. |
 | `accepted_versions` | The owner admitted these IDs and versions. |
 
-With collection enabled, the SDK treats a bare text candidate as a proposed action. Be prepared to supply the other required observations from the journal. A structured reply keeps the report-level clarification ID and supplies the full updated `positive_experience` object.
+With collection enabled, the SDK treats a bare text candidate as a proposed action. Be prepared to supply the remaining observations from the journal in a structured reply.
 
-[Pagination fix across two sessions](examples/shared_experience.py) · [Frame-counting example](examples/tower.py)
+For Solo and Anarchy, inspect the network report’s `admitted` entries and a later query’s `advisories`. Match the ID and version for exact delivery. Use the lineage to trace a later copy or addition. Track admission, delivery and verified use separately.
+
+[Run the two-session example](docs/en/getting-started.md#two-sessions) · [SDK source](examples/shared_experience.py) · [Frame-counting example](examples/tower.py)
 
 ### Continue a contributor interview
 
-**A network client can turn a pending FA question into a revised report while retaining its task, outcome and operation identity.**
+**In Bastion, a network client can turn a pending FA question into a revised report while retaining its task, outcome and operation identity.**
 
 On `open`, save `experience_request["context_id"]`. Query the task, then save and send the first `report` with its session, task, stable operation ID, outcome, journal and result. Put the context ID and candidate items in `positive_experience`. The open task lists proposal types such as `procedure` and `fact` in `experience_request["types"]`. Each item supplies its type, `status="observed_success"`, goal, when, action, result, check, limits and a verbatim journal excerpt of 4 to 512 characters as evidence. The owner classifies admitted material into one of the three stored artifact types.
 
@@ -583,11 +672,13 @@ def send_revision(client, draft, pending, items, observation, save):
     return revised, client.request(revised)
 ```
 
-Pass the latest draft and owner reply. Read `instructions`, `questions` and any `unresolved` fields. Supply the complete revised item list and append new observations to the journal. Each complete item has `type`, `status`, `goal`, `when`, `action`, `result`, `check`, `limits` and `evidence`. The evidence is a 4–512-character verbatim journal excerpt. A factual result is one statement.
+Pass the latest draft and owner reply. Read `instructions`, `questions` and any `unresolved` fields. Supply the complete revised item list and append new observations to the journal. A factual result is one statement.
 
 Use `save` to persist the revised request before dispatch. If the reply is lost, check its operation receipt with the same publisher profile. On `operation_not_found`, resend that saved request unchanged. A new `clarification_required` response supplies the next clarification ID.
 
-If there is no new evidence, strict policy also accepts the unchanged pending proposal with its clarification ID and `clarification_answer="unknown"`. Send an empty `items` list to withdraw all items.
+When the author has no new evidence, keep the structured Bastion report unchanged and add the latest `clarification_id` and `clarification_answer="unknown"` at report level. If the original used `experience_candidates=[text]`, first replace that field with `positive_experience={"context_id": pending["context_id"], "items": [{"action": text}]}`. Keep the same outcome, result and journal. The FA then decides from the existing record. To withdraw all proposed items, send an empty `items` list.
+
+**Solo** keeps the original report unchanged. Add only the latest `clarification_id` and `clarification_answer` at report level. For a read question, send `answer_clarification` with `clarification_id` and `answer` on the same task. Use `unknown` when the worker cannot add information or `decline` to cancel the interview. **Anarchy** skips both interviews.
 
 #### Inspect the outcome
 
@@ -636,17 +727,20 @@ On the owner, use the lowercase SHA-256 fingerprint of each client’s DER certi
 
 ### Network operations and recovery
 
-**A session and task identify the work. An operation ID identifies a particular publication and its receipt.**
+**A session and task identify the work. A publication receipt also depends on the mode, namespace, client, agent and operation ID.**
+
+All modes use `read` for `open`, `query` and `close`, `publish` for `report` and `receipt`, and `revoke` for `revoke`. Solo also accepts `answer_clarification` with `read`. Anarchy skips interviews. Bastion supports the full set below.
 
 | Grant | Permitted network actions |
 | --- | --- |
 | `read` | `open`, `query`, `retry_encoding`, `answer_clarification`, `close` |
+| `guidance` with `read` | `query` with `guidance=True` and `clarify_address` for a choice of addresses. Answering a guided question requires the same certificate to retain `guidance`. |
 | `publish` | `report`, `receipt`, `observation`. The observation path also checks the signed event. |
 | `revoke` | `revoke`. An administrator can withdraw a specific artifact and give a reason. |
 
 #### Confirm a transfer across machines
 
-A opens a task, queries the owner, completes its work and reports. Save the original request bodies, absolute deadline, operation ID and final `admitted` pairs. B opens a distinct task and queries from another machine. Compare B’s returned pairs against A’s admitted pairs. For factual recall, examine the selected advisory and its evidence label. Preserve the scope of any follow-up.
+A opens a task, queries the owner, completes its work and reports. Save the original requests, absolute deadline, mode, operation ID and final `admitted` pairs. B opens a distinct task and queries from another machine. [Compare delivered versions](#a-network-of-clients-and-one-owner) after resolving any questions. For factual recall, preserve the selected advisory, evidence label and scope.
 
 #### Recover an interrupted report
 
@@ -659,7 +753,14 @@ def recover_report(profile, original):
                            "operation": original["operation"]})
 ```
 
-Use the original publisher identity. If the client raises `RequestError` with `operation_not_found`, resend the latest saved request unchanged. If the returned state is `unresolved`, inspect the owner journal. Interviews allow revisions before reservation. After reservation, a competing operation for the task or a changed normalized payload can cause `operation_conflict`.
+Recover in the mode that accepted the report, using the original namespace and publisher identity. A missing receipt in a different mode tells you nothing about the original operation.
+
+| Original mode | Missing receipt | Changed request |
+| --- | --- | --- |
+| Bastion | `operation_not_found` | After reservation, a competing operation or changed normalized payload can cause `operation_conflict`. |
+| Solo or Anarchy | `unknown_operation` | Reusing an operation ID with different content can cause `operation_payload_changed`. |
+
+After confirming the original scope, resend the latest saved request unchanged if the receipt is missing and the task is still valid. For Bastion’s `unresolved` state, inspect the owner journal. A [pending interview](#continue-a-contributor-interview) has its own rules for revisions.
 
 When rotating a certificate, keep the same client and agent names in the replacement grant to keep its receipt scope. A revoked revision can invalidate an old borrow. The original receipt still records the historical admission. Save each delivery. If a later HTTPS refresh removes a revision from the current slice, the owner can reject its application report even though the earlier delivery remains on record.
 
@@ -667,7 +768,7 @@ When rotating a certificate, keep the same client and agent names in the replace
 
 ### Read a worker’s activity from the owner
 
-**Inspect the native worker passport and its successful application history in an initialized, authorized owner process.**
+**For a Bastion task, inspect the native worker passport and successful application history in an initialized, authorized owner process.** Solo and Anarchy use task identifiers such as `fa-agent-…`, which have no native passport or verified practice history.
 
 ```python
 from era.experience import fa, weights
@@ -693,7 +794,7 @@ def contribution_score(author_id, topic):
     return weights.author_score(author_id, topic)
 ```
 
-In `examples/activity.py`, the card count measures distinct material IDs with a successful verified application and learning permission. It does not count views. A worker’s counted outcomes and an author’s topic score use different populations. Use the author attached to the contribution when requesting `contribution_score`.
+In `examples/activity.py`, the card count measures distinct material IDs with a successful verified application and learning permission. If the success rate is `None`, there are no counted outcomes yet. A worker’s counted outcomes and an author’s topic score use different populations. Use the author attached to the contribution when requesting `contribution_score`.
 
 For usage accounting, `metrics.llm_usage(task_id=...)` or `metrics.llm_usage(borrow_id=...)` reports the recorded model calls in that scope. To attribute costs to a worker, first identify its tasks or borrows on the owner. Preserve unknown cost as unknown and avoid counting overlapping scopes twice.
 

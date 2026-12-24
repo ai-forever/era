@@ -1,6 +1,10 @@
 # Install Era and configure Codex
 
-Use the extracted distribution (one package for Windows x64, macOS on Apple Silicon and Linux x86-64, including ML Space), Python 3.12 and a working Codex installation. `install.py --check` reports the detected platform and verifies the package without creating anything. Choose an existing project and two **new, separate** directories outside the distribution for the virtual environment and memory. Each installation starts with a new memory. A running Desktop chat keeps the worker model selected in that chat. The service model is configured in the Era owner. [Русская версия](setup.md)
+The release candidate `era-0.1.2.zip` targets Windows x64 only. For macOS on Apple Silicon and Linux x86-64, build the universal kit separately from source.
+
+Use Python 3.12 and a working Codex installation. `install.py --check` reports the detected platform and verifies the package without creating anything. Choose an existing project and two **new, separate** directories outside the distribution for the virtual environment and memory. Each installation starts with a new memory. A running Desktop chat keeps the worker model selected in that chat. The service model is configured in the Era owner. [Русская версия](setup.md)
+
+New owners start in Bastion. To switch all clients together, finish open tasks, stop the owner process and run `era-terminal switch-memory-mode --config <owner-session.json-path> --memory-mode solo`. The three choices are `bastion`, `solo` and `anarchy`.
 
 ## Install the skill
 

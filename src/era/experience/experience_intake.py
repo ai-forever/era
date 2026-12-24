@@ -16,6 +16,7 @@ from ..models import llm
 from . import fact_intake, host_steps, intake_followup, intake_verdicts as verdicts
 
 FIELDS = verdicts.FIELDS
+_MAX_QUESTION_ROUNDS = 2
 
 _REQUEST = """ERA_EXPERIENCE_REQUEST_V1
 You are Era's FA. Prepare one concise, task-specific prompt per required field for the external worker.
@@ -71,7 +72,9 @@ verbatim for each affected field and still give their individual reasons. If no 
 available, keep unsupported claims unresolved and ask for narrowing or withdrawal, never assume success.
 Use only current item indices, zero based, in order. Never invent or correct values, give an answer,
 request private data, or instruct the worker to execute new actions. For each issue ask a specific
-question about that field. Respect required_issues, which cannot be overruled.
+question about that field. required_issues is one dictionary per current item, in order.
+An empty dictionary has no structural findings. Nonempty findings cannot be overruled.
+Structural validity alone establishes neither truth nor sufficiency.
 If discover_optional is true, the first report offered no items. Look for an independently useful
 positive observation in the supplied journal even if the overall task failed. If one is plausible,
 ask the worker whether they can document that step by returning all nine missing-field questions
@@ -165,6 +168,16 @@ def _history(previous: list[dict], binding: str) -> None:
             raise ValueError("experience_history_mismatch")
 
 
+def _bind_comparisons(data: dict, items: list[dict], issues: list[dict], comparisons: list[dict]) -> None:
+    for row in comparisons:
+        i = row.get("item")
+        if type(i) is not int or i not in range(len(items)) or items[i].get("type") != "procedure" or row.get("status") not in ("matched", "contradiction"):
+            raise ValueError("invalid_host_comparison")
+        if row["status"] == "contradiction":
+            issues[i].setdefault("check", "inconsistent")
+    data["host_comparisons"] = comparisons
+
+
 def review(
     task: dict,
     *,
@@ -178,6 +191,7 @@ def review(
     prior_facts: dict[str, list[dict]] | None = None,
     evidence_context: dict[str, dict] | None = None,
     no_additional_input: bool = False,
+    host_comparisons: list[dict] | None = None,
 ) -> dict:
     """A complete current report can proceed to admission, never directly to storage."""
     data = _context(task)
@@ -212,23 +226,24 @@ def review(
         data["evidence_origin"] = evidence_origin
     receipt: dict = dict(context_id=binding, report_sha256=digest(report), experience_sha256=digest(raw), round=len(history) + 1)
     refreshed = bool(items and history and evidence_context and fact_intake.evidence_changed(items, history, evidence_context))
+    strict = decision_policy.is_strict() and bool(items) and evidence_origin is None
+    # Count durable batches of questions, not individual fields, restarts or ACKs.
+    # In particular, repeated origin refreshes cannot start a third interview.
+    exhausted = strict and sum(bool(row.get("questions")) for row in history) >= _MAX_QUESTION_ROUNDS
     if no_additional_input:
-        from ..core.decision_policy import is_strict
-
         if (
-            not is_strict()
+            not strict
             or not history
-            or not items
-            or evidence_origin
-            or history[-1]["state"] != "clarification_required"
+            or history[-1]["state"] not in ("clarification_required", "rejected")
+            or "final_decisions" in history[-1]
             or history[-1]["report_sha256"] != receipt["report_sha256"]
         ):
             raise ValueError("invalid_clarification_answer")
-        if history[-1].get("no_additional_input") and not refreshed:
-            return intake_followup.retained(receipt, history[-1])
         receipt["no_additional_input"] = True
         data["final_review"] = "No additional reply is available. Decide on the existing evidence. The absence adds neither support nor opposition."
-    if items and history and not refreshed and not no_additional_input and receipt["report_sha256"] == history[-1]["report_sha256"]:
+    elif exhausted:
+        data["final_review"] = "The interview is complete. Decide each item on the available evidence. The interview limit adds neither support nor opposition."
+    if items and history and not refreshed and not no_additional_input and not exhausted and receipt["report_sha256"] == history[-1]["report_sha256"]:
         return intake_followup.retained(receipt, history[-1])
     questions: list[dict] = []
     state = "declined"
@@ -237,13 +252,14 @@ def review(
         if discovery:
             data["discover_optional"] = True
         issues = [worker_report.field_issues(item, journal) for item in (items or [{}])]
+        if host_comparisons:
+            _bind_comparisons(data, items, issues, host_comparisons)
         data.update(report, previous=history, round=receipt["round"], required_issues=issues)
 
         contexts = fact_intake.context(items, journal, prior_facts or {}, evidence_context or {})
         if contexts:
             data["fact_context"] = contexts
-        strict = decision_policy.is_strict() and bool(items) and evidence_origin is None
-        if strict and history and (no_additional_input or not refreshed) and history[-1]["state"] in ("clarification_required", "rejected"):
+        if strict and history and (no_additional_input or exhausted or not refreshed) and history[-1]["state"] in ("clarification_required", "rejected"):
             from . import strict_decision
 
             return strict_decision.choose(data, receipt)
@@ -259,6 +275,10 @@ def review(
             return verdicts.checked_questions(value, issues)
 
         prompt = _REVIEW
+        if host_comparisons:
+            from .strict_decision import COMPARISON_GUIDANCE
+
+            prompt += COMPARISON_GUIDANCE
         if strict and contexts:
             prompt += (
                 "\nFor a factual report, assess credibility as well as quotation fidelity. Ask what could distinguish "
@@ -300,6 +320,9 @@ def review(
         elif strict and not questions:
             from . import strict_decision
 
+            # The binary decision replaces pending issues. Prior reviews and
+            # the evidence remain in the prompt and the journal.
+            receipt.pop("unresolved", None)
             return strict_decision.choose(data, receipt)
         receipt["decision_sha256"] = digest(answer)
         if evidence_origin == "signed_host_catalog":

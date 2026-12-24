@@ -132,18 +132,36 @@ def test_clarify_once_and_bind_to_task(profile, monkeypatch):
 
 def test_refusal_and_withdrawal(profile, monkeypatch):
     net, aid, history, _ = _seed(profile, monkeypatch, "2021")
-    for name in ("decline", "revoked"):
+    from era.hosts import fact_review
+
+    original = fact_review._call
+    arbitrations = []
+
+    def final(n, k, t, oid, system, role, payload, props):
+        if system.startswith("ERA_FACT_ARBITRATION_V1"):
+            assert role == "fa" and payload["clarification_complete"] and payload["intent"] == {}
+            arbitrations.append(oid)
+            return dict(decision="no", comparison="unsupported", quote="", reason="The reader did not supply a year.")
+        return original(n, k, t, oid, system, role, payload, props)
+
+    monkeypatch.setattr(fact_review, "_call", final)
+    for name in ("decline", "no-input", "revoked"):
         scope, _, query, d = lab._open(net, name, _QUERY)
         answer = dict(scope, action="answer_clarification", clarification_id=d["clarification"]["clarification_id"])
         if name == "decline":
-            resp = net.dispatch("client", dict(answer, answer="не знаю"))
+            resp = net.dispatch("client", dict(answer, answer="отказ"))
             assert resp.get("fact_status") == "declined" and not resp.get("clarification") and not resp["advisories"]
+            assert net.dispatch("client", query) == resp
+            assert "era_fact_check_v1" not in history
+        elif name == "no-input":
+            resp = net.dispatch("client", dict(answer, answer="не знаю"))
+            assert resp.get("fact_status") == "needs_evidence" and not resp.get("clarification") and not resp["advisories"]
             assert net.dispatch("client", query) == resp
         else:
             memory.revoke(aid, "Withdrawn")
             with pytest.raises(RequestError):
                 net.dispatch("client", dict(answer, answer="2021"))
-    assert "era_fact_check_v1" not in history
+    assert history.count("era_fact_check_v1") == len(arbitrations) == 1
 
 
 def test_do_not_silently_admit_unaddressable_claim(profile, monkeypatch):

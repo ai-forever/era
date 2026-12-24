@@ -143,7 +143,7 @@ def test_candidate_correspondence_and_revocation_on_cache_hit(tmp_path):
     assert response["candidates"][0]["input_positions"] == [0, 1]
     acl = tmp_path / "grants.json"
     acl.write_text(json.dumps({"clients": {"fingerprint": {"namespace": "group", "client": "client", "agent": "agent", "permissions": ["publish"]}}}))
-    owner = MagicMock(binding=None, config={"namespace": "group"})
+    owner = MagicMock(binding=None, config={"namespace": "group"}, direct=None, memory_mode="bastion")
     network = NetworkOwner(owner, acl)
     op = digest([["group", "client", "agent"], "event"])
     network._remember(op, response)

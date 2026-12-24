@@ -4,15 +4,11 @@ from __future__ import annotations
 from collections import defaultdict
 import hashlib
 import json
-import unicodedata
 from ..core.channel_keys import PREFIX, literal_address
 
+from . import address_search as search
+from .address_search import functional_label
 from .beacon import _address_key, _choice_id, evaluate_condition
-
-
-def functional_label(value: str) -> str:
-    """Compare labels by Unicode, case and whitespace only."""
-    return " ".join(unicodedata.normalize("NFC", value).casefold().split())
 
 
 def resolve_address(situation: dict, metadata: dict[str, dict]) -> dict:
@@ -21,9 +17,22 @@ def resolve_address(situation: dict, metadata: dict[str, dict]) -> dict:
     A numeric score is explicitly a rule-based match score, not probability.
     Additional constraints distinguish otherwise similar situations.
     """
+    if not search.applies(situation) or search.current_mode() == "legacy":
+        return _resolve(situation, metadata, False)
+    fresh = _resolve(situation, metadata, True)
+    if search.current_mode() == "shadow":
+        old = _resolve(situation, metadata, False)
+        search.observe(situation, old, fresh)
+        return old
+    return fresh
+
+
+def _resolve(situation: dict, metadata: dict[str, dict], upgraded: bool) -> dict:
     referenced = situation.get("encoding_evidence", {}).get("schema") in ("beacon-situation-encoding-v3", "beacon-situation-encoding-v4")
     goal, relation = situation["goal"], situation["relation"]
-    if referenced:
+    if upgraded:
+        goal, relation = search.coordinates(goal, relation)
+    elif referenced:
         goal, relation = functional_label(goal), functional_label(relation)
     constraints = set(situation["constraints"])
     grouped = defaultdict(list)
@@ -34,23 +43,57 @@ def resolve_address(situation: dict, metadata: dict[str, dict]) -> dict:
     broad: list[dict] = []
     legacy: list[dict] = []
     literal = literal_address(situation)
+    equivalents = search.source_sentence_equivalents(situation) if upgraded else {}
+    sentence_keys: set[str] = set()
+    # A separately reviewed paraphrase must pass the original arbitration path.
+    may_propose = upgraded and not situation.get("encoding_evidence", {}).get("review", {}).get("alignment")
+    proposal = search.proposal_key(goal, relation) if may_propose else None
+    weak_terms = search.related_terms(goal, relation) if may_propose else set()
+    review_required = False
+    proposed: list[dict] = []
     for key, ids in sorted(grouped.items()):
         address = json.loads(key)
         pair = (address["goal"], address["relation"])
-        if referenced:
+        if upgraded:
+            pair = search.published_pair(*pair)
+        elif referenced:
             pair = (functional_label(pair[0]), functional_label(pair[1]))
-        if not goal or not relation or pair != (goal, relation):
+        if not goal or not relation or pair[1] != relation:
             continue
-        missing = sorted(set(address["constraints"]) - constraints)
+        if pair[0] != goal:
+            if proposal and proposal == search.proposal_key(*pair) and constraints.issubset(address["constraints"]):
+                # Retain the signed address. Even a single candidate needs an
+                # explicit route selection and the normal eligibility checks.
+                proposed.append({"address": address, "artifact_ids": sorted(ids), "missing_constraints": sorted(set(address["constraints"]) - constraints)})
+            elif weak_terms and len(weak_terms & search.related_terms(*pair)) >= 2:
+                review_required = True
+            continue
+        stored = set(address["constraints"])
+        if equivalents and search.source_sentence_match(equivalents, constraints, stored, [metadata[x] for x in ids]):
+            sentence_keys.add(_choice_id(address))
+        sentence_match = bool(sentence_keys) and _choice_id(address) in sentence_keys
+        missing = [] if sentence_match else sorted(stored - constraints)
         item = {"address": address, "artifact_ids": sorted(ids), "missing_constraints": missing}
         alternatives.append(item)
         if literal is not None and set(address["constraints"]) == literal:
             legacy.append({**item, "missing_constraints": []})
         if not missing:
-            (exact if set(address["constraints"]) == constraints else broad).append(item)
+            (exact if stored == constraints or sentence_match else broad).append(item)
+    needs_selection = not alternatives and bool(proposed)
+    if needs_selection:
+        # Never choose a top-k winner or discard an unseen alternative silently.
+        if len(proposed) <= 8:
+            alternatives = proposed
+        else:
+            review_required = True
     choice = situation.get("selected_address")
     strict = situation.get("encoding_evidence", {}).get("schema") == "beacon-situation-encoding-v4"
-    compatible = [a for a in alternatives if constraints.issubset(a["address"]["constraints"])] if strict else alternatives
+    compatible = (
+        [a for a in alternatives if constraints.issubset(a["address"]["constraints"]) or _choice_id(a["address"]) in sentence_keys] if strict else alternatives
+    )
+    if sentence_keys and len(exact) > 1:
+        # Never break a collision by an apparently different punctuation mark.
+        compatible = []
     if not exact and strict:
         exact = legacy
     chosen = [a for a in compatible if _choice_id(a["address"]) == choice] if choice else exact or ([] if strict else broad)
@@ -76,6 +119,12 @@ def resolve_address(situation: dict, metadata: dict[str, dict]) -> dict:
         "basis": "functional_address_v1",
         "coverage_established": False,
     }
+    if upgraded:
+        result["basis"] = search.VERSION
+        if needs_selection and alternatives:
+            result["selection_required"] = True
+        if review_required and not alternatives:
+            result["scope_review_required"] = True
     if unknown:
         result["unresolved_discriminators"] = json.loads(json.dumps(unknown))
     if strict and not ids and alternatives and constraints and not choice:
@@ -225,6 +274,11 @@ def _worker_guidance(
                 scope = [{"title": rows[aid]["title"], "required_conditions": [c["fact"] for c in metadata[aid]["pre"]]} for aid in cards]
                 choices.append({"choice_id": _choice_id(alternative["address"]), "constraints": alternative["address"]["constraints"], "scope": scope})
         if not choices:
+            return guidance
+        # The same public method labels must not become an arbitrary tie break
+        # when separate addresses converge on one normalized key.
+        if resolution.get("basis") == search.VERSION and len({frozenset(c["constraints"]) for c in choices}) < len(choices):
+            guidance["scope_review_required"] = True
             return guidance
         groups = [set(c["constraints"]) for c in choices]
         varying = set.union(*groups) - set.intersection(*groups)

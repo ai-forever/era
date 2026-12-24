@@ -7,7 +7,7 @@ from .recall_advice import _RecallOwner
 import json
 import time
 
-from ..core import decision_policy, fact_binding, fact_dimensions
+from ..core import decision_policy, fact_binding, fact_dimensions, fact_scope
 from ..experience import beacon, memory_reads
 from ..foundation import config
 from ..storage import database as db
@@ -53,7 +53,17 @@ def _proofs(network: _RecallOwner, key: str, candidates: dict, trace: dict) -> d
                     quote = report["journal"][slice(*span)]
                     quality = fact_binding.citation_quality(report["journal"], span, statement)
                     if quality != "clipped":
-                        proofs[card["id"]] = dict(quote=quote, literal=quality == "literal", qualification=fact_binding.qualification(report["journal"], span))
+                        check = fact_scope.assess(statement, quote, report["journal"], claim=card["claim"], span=span)
+                        trace[card["id"]]["source_scope"] = check.trace()
+                        if not check.allowed:
+                            trace[card["id"]]["reason"] = check.reason
+                            continue
+                        proofs[card["id"]] = dict(
+                            quote=quote,
+                            literal=quality == "literal",
+                            qualification=fact_binding.qualification(report["journal"], span),
+                            source_check=digest([check.trace(), digest(report["journal"])]),
+                        )
         requests = {aid: (candidates[aid]["claim"]["statement"], proof["quote"]) for aid, proof in proofs.items()}
         for aid, origins in fact_origins.project(network, snapshot, requests).items():
             proofs[aid]["origins"] = origins
@@ -74,7 +84,7 @@ def _changed_subjects(rows: dict, scope: dict, versions: dict) -> dict[str, list
             or row["retired"]
             or row["status"] not in config.READABLE_ARTIFACT_STATUSES
             or row["env"] != scope["env"]
-            or row["class_key"] != scope["request"]["class_key"]
+            or (row["class_key"] != scope["request"]["class_key"] and row["class_key"] != scope.get("shared_fact_donor"))
             or not row["body"].startswith("Type: fact\n")
         ):
             continue
@@ -127,6 +137,11 @@ def collect(network: _RecallOwner, key: str, task: dict, bid: str, *, statement:
             return [], trace
         if not scope or scope["sources"] or scope["conflicts"] or any(k.lower().startswith("source.") for k in scope["facts"]):
             return [], trace
+        from .fact_sharing import permitted_donor
+
+        donor = permitted_donor(network.namespace, key, scope["request"]["class_key"])
+        if donor:
+            scope = dict(scope, shared_fact_donor=donor)
         snapshot = scope["request"]["refresh_snapshot"]
         rows = db.memory_rows().graph_artifacts()
         changed = _changed_subjects(rows, scope, snapshot["versions"])
@@ -156,6 +171,19 @@ def collect(network: _RecallOwner, key: str, task: dict, bid: str, *, statement:
                 authorized[aid] = dict(card, claim=claim, has_requirements=bool(meta["pre"] or meta["address"]["constraints"] or json.loads(card["pre_json"])))
                 if not matched:
                     authorized[aid]["comparison_only"] = True
+                elif (
+                    donor
+                    and not compare
+                    and not statement
+                    and not changed
+                    and card["class_key"] == donor
+                    and not scope["constraints"]
+                    and not scope["facts"]
+                    and not authorized[aid]["has_requirements"]
+                ):
+                    # Owner-only, never taken from the client's input. Does not
+                    # enlarge the snapshot, waive provenance or establish trust.
+                    authorized[aid]["shared_observation"] = True
             except (TypeError, ValueError, PermissionError, KeyError):
                 continue
     proofs = _proofs(network, key, authorized, trace)
@@ -182,7 +210,11 @@ def pins(cards: list[dict], subject: str = "") -> str:
         if subject and not (fact_binding.contains(_subject(subject), other) or fact_binding.contains(other, _subject(subject))):
             continue
         pin = [c["id"], c["version"], c["claim"], c["has_requirements"], c["literal"], *c.get("origins", [])]
+        if c.get("shared_observation"):
+            pin.append("shared-observation-v1")
         if c.get("qualification"):
             pin.append(digest(c["qualification"]))
+        if c.get("source_check"):
+            pin.append(c["source_check"])
         data.append(pin)
     return digest(data)

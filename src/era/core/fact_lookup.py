@@ -8,7 +8,7 @@ import re
 from .fact_binding import contains, explicit_denial, norm
 from .fact_vocabulary import canonical_pair, directed_fact
 from .read_policy import simple_question
-from . import read_paraphrase, decision_policy, fact_dimensions
+from . import read_paraphrase, decision_policy, fact_dimensions, evidence_policy
 
 _EXCLUDED = re.compile(
     r"\b(?:not|except|never|no|excluding|without|only|according|per|source|instead|unless|before|after|latest|previous|current|"
@@ -106,6 +106,15 @@ def select(cards: list[dict], situation: dict, text: str, *, field: str = "", an
         question = re.sub(r"^(?:please tell me|tell me|подскажите|скажи(?:те)?)\s+", "", text.strip(), flags=re.I).removesuffix(".") + "?"
         if simple_question(question):
             text = question
+    base_question = evidence_policy.attribution_query(text)
+    attributed = base_question != text
+    if attributed:
+        # Keep the entire predicate and both named sources in the evidence
+        # review. Only the conjunction internal to this pair is non-operative.
+        tail = text[len(base_question) - 1 :]
+        if _EXCLUDED.search(re.sub(r"\s+and\s+", " ", tail, count=1, flags=re.I)):
+            return "restricted", [], {c["id"]: "restricted_question" for c in cards}
+        text = base_question
     if not text.strip().endswith("?") or text.count("?") != 1 or _EXCLUDED.search(text) or re.search(r"[;!\n\r]", text):
         return "restricted", [], {c["id"]: "restricted_question" for c in cards}
     pair = canonical_pair(situation["goal"], situation["relation"])
@@ -113,6 +122,16 @@ def select(cards: list[dict], situation: dict, text: str, *, field: str = "", an
     by_relation = []
     for card in cards:
         claim = card["claim"]
+        if attributed:
+            pair_required = evidence_policy.attributed_pair(original)
+            if (
+                not pair_required
+                or pair_required != evidence_policy.attributed_pair(claim["statement"])
+                or pair_required != evidence_policy.attributed_pair(card.get("quote", ""))
+            ):
+                reasons[card["id"]] = "source_pair_mismatch"
+                continue
+            card = dict(card, has_requirements=True, requires_alignment=True)
         given = canonical_pair(claim["goal"], claim["relation"])
         unit = given[1].split()[-1] if given[1] else ""
         if (_ABSOLUTE.search(text) and unit in _RATIO) or (unit in _MAGNITUDE and _RELATIVE.search(text)) or fact_dimensions.unit_mismatch(text, claim):

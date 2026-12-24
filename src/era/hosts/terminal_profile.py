@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..storage.host_journals import ConfigurationJournal
 import hashlib
 from pathlib import Path
 import re
@@ -111,22 +112,27 @@ def assert_configuration_idle(config: dict) -> None:
     if not pg_namespace.schema_exists("host_session", str(journal.resolve())):
         return
     with configuration_journal(journal) as snapshot:
-        for body in snapshot.query_tasks():
-            record = strict_json(body)
-            if not isinstance(record, dict):
-                raise ValueError("configuration_journal_unreadable")
-            if record.get("state") not in CLOSED_QUERY_TASK_STATES:
-                raise ValueError("model_change_requires_closed_tasks")
-        if snapshot.has_blocking_stage():
-            raise ValueError("model_change_requires_resolved_operations")
-        closed_states = ("complete", "completed", "published", "interrupted", "expired", "failed", "publication_held")
-        if snapshot.has_other_task_state(closed_states):
+        assert_journal_idle(snapshot)
+
+
+def assert_journal_idle(snapshot: ConfigurationJournal) -> None:
+    """Consistent cross-session guard for offline and live owner changes."""
+    for body in snapshot.query_tasks():
+        record = strict_json(body)
+        if not isinstance(record, dict):
+            raise ValueError("configuration_journal_unreadable")
+        if record.get("state") not in CLOSED_QUERY_TASK_STATES:
             raise ValueError("model_change_requires_closed_tasks")
-        if snapshot.has_pending_query():
-            raise ValueError("model_change_requires_resolved_operations")
-        for body in snapshot.terminal_dispatches():
-            record = strict_json(body)
-            if not isinstance(record, dict):
-                raise ValueError("configuration_journal_unreadable")
-            if record.get("state") in {"admitted", "unknown"}:
-                raise ValueError("model_change_requires_finished_model_calls")
+    if snapshot.has_blocking_stage() or snapshot.has_reserved_report():
+        raise ValueError("model_change_requires_resolved_operations")
+    closed_states = ("complete", "completed", "published", "interrupted", "expired", "failed", "publication_held", "control_complete")
+    if snapshot.has_other_task_state(closed_states):
+        raise ValueError("model_change_requires_closed_tasks")
+    if snapshot.has_pending_query():
+        raise ValueError("model_change_requires_resolved_operations")
+    for body in snapshot.terminal_dispatches():
+        record = strict_json(body)
+        if not isinstance(record, dict):
+            raise ValueError("configuration_journal_unreadable")
+        if record.get("state") in {"admitted", "unknown"}:
+            raise ValueError("model_change_requires_finished_model_calls")

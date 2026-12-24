@@ -379,7 +379,17 @@ def applicable(card: dict, scope: dict, ref: dict | None = None, *, fact_task: d
         or card["status"] not in _READABLE
         or card["retired"]
         or card["env"] != scope["env"]
-        or card["class_key"] != req["class_key"]
+        or (
+            card["class_key"] != req["class_key"]
+            and not (
+                scope.get("shared_fact_donor")
+                and card["class_key"] == scope["shared_fact_donor"]
+                and card.get("author_id") != req.get("agent_id")
+                and card["body"].startswith("Type: fact\n")
+                and ref is None
+                and "catalog_snapshot" not in req
+            )
+        )
         or card["kind"] not in (req.get("kinds") or ["знание", "skill", "tool"])
         or memory.injection_flags(card["title"] + " " + card["body"])
     ):

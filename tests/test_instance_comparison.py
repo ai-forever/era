@@ -5,6 +5,7 @@ from itertools import permutations
 
 import pytest
 
+from era.core.decision_policy import decision_mode
 from era.core.fact_history import Subject, Observation, replay
 from era.core.semantic_fields import compare_instances, project
 from era.core.situation_fragments import TaskFragments
@@ -57,30 +58,42 @@ def _check(graph, condition, target=None, units=None):
     return answer
 
 
+@pytest.fixture(params=[("soft", "UNKNOWN"), ("bastion", "FALSE")], ids=["legacy-soft", "bastion"])
+def unresolved(request):
+    # The predicate is three-valued in either policy. Bastion additionally
+    # requires demonstrated applicability before the public result can be TRUE.
+    mode, answer = request.param
+    with decision_mode(mode):
+        yield answer
+
+
 @pytest.mark.parametrize("reverse", [True, False])
-def test_one_schema_two_instances(reverse):
+def test_one_schema_two_instances(reverse, unresolved):
     graph = _graph(reverse)
     test = dict(fact=N, op="gte", value=200)
-    assert _check(graph, test)["reason"] == "clarification_required"
+    assert _check(graph, test) == dict(mode="compare", decision=unresolved, reason="clarification_required")
     assert len(graph["objects"]) == 2
     for obj in graph["objects"]:
         target = obj["instance"]
         assert _check(graph, test, target)["decision"] == ("TRUE" if obj["stable_id"] == "A" else "FALSE")
         expr = dict(all=[dict(fact=N, op="gte", field=MIN), dict(any=[test, dict(fact=N, op="lt", value=200)])])
         assert _check(graph, expr, target)["decision"] == "TRUE"
-        assert _check(graph, expr, target, {N: "mm", MIN: "cm"})["decision"] == "UNKNOWN"
+        result = _check(graph, expr, target, {N: "mm", MIN: "cm"})
+        assert result == dict(mode="compare", decision=unresolved, reason="missing_or_incompatible_operand")
 
 
-def test_unknown_is_not_permission():
+def test_unknown_is_not_permission(unresolved):
     g = _graph(False)
     obj = g["objects"][0]
     target = obj["instance"]
     obj["fields"][N]["value"] = 200
     assert _check(g, dict(fact=N, op="gte", value=200), target)["decision"] == "TRUE"
-    assert _check(g, dict(fact=N, op="gt", value=200), target)["decision"] == "FALSE"
+    mismatch = _check(g, dict(fact=N, op="gt", value=200), target)
+    assert mismatch == dict(mode="compare", decision="FALSE", reason="condition_mismatch")
     del obj["fields"][MIN]
     expr = {"not": dict(fact=N, op="gte", field=MIN)}
-    assert _check(g, expr, target)["decision"] == "UNKNOWN"
+    failed = dict(mode="compare", decision=unresolved, reason="missing_or_incompatible_operand")
+    assert _check(g, expr["not"], target) == _check(g, expr, target) == failed
     for _ in range(9):
         expr = {"not": expr}
     with pytest.raises(ValueError):

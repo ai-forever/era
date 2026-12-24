@@ -60,6 +60,7 @@ def doctor(config_path: str | Path, *, package_root: str | Path | None = None, n
             "offline": True,
             "product_version": VERSION,
             "namespace": selected["namespace"],
+            "memory_mode": selected["memory_mode"],
             "model_backend": selected["model_backend"],
             "learning_root_ready": memory_ready,
             "learning_schema_error": diagnostic,

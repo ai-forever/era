@@ -136,8 +136,8 @@ def test_unknown_cannot_supply_a_missing_detail_or_erase_a_contradiction(profile
 def test_unknown_requires_strict_and_the_exact_report(profile, monkeypatch):
     with decision_mode("strict"):
         net, answer, seen = _interview(profile, monkeypatch)
-        with decision_mode("soft"), pytest.raises(RequestError):
-            net.dispatch("client", answer)
+        with decision_mode("soft"), pytest.raises(RequestError, match="unexpected_field"):
+            net.dispatch("client", dict(answer, memory_mode="soft"))
         draft = answer["positive_experience"]
         for override in (
             dict(positive_experience=dict(draft, items=[dict(draft["items"][0], check="Revised observation")])),
@@ -148,5 +148,8 @@ def test_unknown_requires_strict_and_the_exact_report(profile, monkeypatch):
             with pytest.raises(RequestError):
                 net.dispatch("client", dict(answer, **override))
         assert seen == [False]
-        assert len(net.dispatch("client", answer)["admitted"]) == 1
-        assert seen == [False, True]
+        with decision_mode("soft"):
+            assert net.owner.memory_mode == "bastion"
+            result = net.dispatch("client", answer)
+            assert len(result["admitted"]) == 1
+        assert net.dispatch("client", answer) == result and seen == [False, True]

@@ -98,7 +98,17 @@ def build_parser() -> argparse.ArgumentParser:
     setup = commands.add_parser("setup", help="Create a standalone owner with an empty, writable memory")
     setup.add_argument("--data-root", required=True)
     setup.add_argument("--namespace", required=True)
+    setup.add_argument(
+        "--memory-mode",
+        type=str.lower,
+        choices=("bastion", "anarchy", "solo"),
+        default="bastion",
+        help="Owner memory policy: full review, FA classification only, or FA admission and search",
+    )
     _model_arguments(setup)
+    switch = commands.add_parser("switch-memory-mode", help="Change a standalone owner's memory policy between tasks")
+    switch.add_argument("--config", required=True, help="Path to owner-session.json")
+    switch.add_argument("--memory-mode", "--mode", type=str.lower, choices=("bastion", "anarchy", "solo"), required=True)
     hold = commands.add_parser("hold-publication", help="Hold an unfinished publication using its core receipts")
     hold.add_argument("--config", required=True)
     hold.add_argument("--session-id", required=True)

@@ -63,10 +63,31 @@ class ConfigurationJournal:
 
     def has_other_task_state(self, closed_states: tuple[str, ...]) -> bool:
         """Check for a task outside the terminal caller's permitted closed states."""
+        # A change of owner configuration affects every session and every
+        # policy, including earlier FA-only sessions and elapsed deadlines
+        # that have not yet been explicitly closed.
+        if (
+            "fa_tasks" in self.tables
+            and self.db.execute("SELECT 1 FROM fa_tasks WHERE state IS NULL OR state NOT IN ('completed','closed','interrupted') LIMIT 1").fetchone()
+        ):
+            return True
         if "tasks" not in self.tables:
             return False
         params = ",".join("?" for _ in closed_states)
-        return self.db.execute(f"SELECT 1 FROM tasks WHERE state NOT IN ({params}) LIMIT 1", closed_states).fetchone() is not None
+        return (
+            self.db.execute(
+                f"SELECT 1 FROM tasks WHERE state IS NULL OR (state NOT IN ({params}) "
+                "AND NOT (state='experience_staged' AND COALESCE(body::jsonb->>'closed_without_learning','') <> '')) LIMIT 1",
+                closed_states,
+            ).fetchone()
+            is not None
+        )
+
+    def has_reserved_report(self) -> bool:
+        """A reserved network publication requires a matching durable receipt."""
+        return (
+            "network_publications" in self.tables and self.db.execute("SELECT 1 FROM network_publications WHERE receipt IS NULL LIMIT 1").fetchone() is not None
+        )
 
     def has_pending_query(self) -> bool:
         """Check whether a journaled query operation still awaits a result."""

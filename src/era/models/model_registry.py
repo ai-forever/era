@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import Context, ContextVar
 from dataclasses import dataclass
 import re
 from typing import Any
@@ -22,6 +22,13 @@ class ModelProvider:
 
 BUILTINS = ("openrouter", "codex", "openai-compatible")
 _providers: ContextVar[tuple[ModelProvider, ...]] = ContextVar("era_model_providers", default=())
+
+
+def provider_context() -> Context:
+    """Capture only host-registered providers for a fresh network worker."""
+    context = Context()
+    context.run(_providers.set, _providers.get())
+    return context
 
 
 def backend_names() -> tuple[str, ...]:

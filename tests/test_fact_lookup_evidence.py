@@ -3,6 +3,7 @@
 import pytest
 
 from era.core import fact_binding, fact_lookup
+from era.core.decision_policy import decision_mode
 from era.hosts import fact_review
 
 
@@ -69,5 +70,8 @@ def test_answer_as_prerequisite_rejected(value):
 def test_supported_must_cite_the_answer_in_the_authorized_source(monkeypatch, quote):
     monkeypatch.setattr(fact_review, "_call", lambda *a: dict(decision="supported", issue="none", quote=quote))
     cards = [dict(claim=dict(statement="Orion premiered in Lima", value="Lima"), quote="Orion premiered in Lima")]
-    decision = fact_review.check(None, "k", dict(envelope=dict(text="Where did Orion premiere?")), "oid", cards, "subject", "Madrid")
-    assert decision == {"decision": "invalid"}
+    task = dict(envelope=dict(text="Where did Orion premiere?"))
+    with decision_mode("soft"):
+        assert fact_review.check(None, "k", task, "oid", cards, "subject", "Madrid") == {"decision": "invalid"}
+    with decision_mode("bastion"):
+        assert fact_review.check(None, "k", task, "oid", cards, "subject", "Madrid") == {"decision": "invalid", "fact_decision": "no"}

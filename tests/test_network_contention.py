@@ -23,6 +23,7 @@ def _grant(path, name="principal"):
 def endpoint(tmp_path):
     with network._Server(("127.0.0.1", 0), network._Handler) as server:
         server.memory = Mock(spec=NetworkOwner)
+        server.memory.owner = Mock(memory_mode="bastion", direct=None)
         server.memory.namespace = "work"
         server.memory.grants_path = tmp_path / "grants.json"
         _grant(server.memory.grants_path)

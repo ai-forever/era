@@ -1,16 +1,18 @@
 """Loss of an acknowledgement must not cause another attempt or a stale delivery."""
 
 from concurrent.futures import ThreadPoolExecutor
+import json
 from threading import Barrier
 import time
 from unittest.mock import patch
 
 import pytest
 
-from era.experience import memory
+from era.experience import borrows, memory
 from era.foundation import config
 from era.models.model_transport import ModelTransportError
 from . import test_network_receipt_recovery as lab
+from .test_dual_labels_postgres import FinalRead
 from .test_memory_publication_postgres import _card, _contract
 
 profile = lab.profile
@@ -18,33 +20,80 @@ pytestmark = lab.pytestmark
 
 
 @pytest.mark.parametrize("available", ["XML", "TSV"])
-def test_format_conflict_survives_reopen_until_explicit_retry(profile, available):
+@pytest.mark.parametrize("answer", ["Use TSV.", "unknown"])
+def test_format_conflict_survives_reopen_until_explicit_answer(profile, available, answer):
     create, _, model = profile
     owner = create().owner
-    owner.open_task("shipping", "Ship this report. Use TSV output.", class_hint="dispatch", deadline=time.time() + 180)
+    task = "Ship this report. Use TSV output."
+    owner.open_task("shipping", task, class_hint="dispatch", deadline=time.time() + 180)
     contract = _contract("ship")
     contract["address"]["constraints"] = [available]
     _card("ship", contract=contract, status=config.ST_VERIFIED)
     original = model.complete
-    calls = []
+    audit = FinalRead(model)
+    question = "Which format should govern this dispatch?"
+    prompts = []
 
     def respond(request, **kwargs):
-        if "[ФУНКЦИОНАЛЬНАЯ СИТУАЦИЯ]" in request["messages"][0]["content"]:
-            model.plan = {"goal": "ship", "labels": ["TSV"] if calls else []}
-            calls.append(1)
-        return original(request, **kwargs)
+        system, user = [m["content"] for m in request["messages"][:2]]
+        if "[BASTION FINAL READ]" in system:
+            if not audit.decisions:
+                return audit.respond(request, "clarify", question=question, **kwargs)
+            enum = request["response_format"]["json_schema"]["schema"]["properties"]["decision"]["enum"]
+            assert set(enum) == {"verifier", "reject"}
+            return audit.respond(request, "verifier", **kwargs)
+        if "[ФУНКЦИОНАЛЬНАЯ СИТУАЦИЯ]" not in system:
+            return original(request, **kwargs)
+        # Only the verifier retains TSV initially. Explicit confirmation resolves
+        # the disagreement. Unknown supplies no facts and forces a final FA choice.
+        prompts.append(json.loads(user))
+        keep = len(prompts) % 2 == 0 or (len(prompts) > 2 and answer != "unknown")
+        model.plan = {"goal": "ship", "labels": ["TSV"] if keep else []}
+        response = original(request, **kwargs)
+        audit.record(json.loads(response["choices"][0]["message"]["content"]))
+        return response
 
     with patch.object(model, "complete", side_effect=respond):
         initial = _query(owner)
-        status = initial["availability"]
-        assert status["error_code"] == "independent_readings_disagree" and status["disagreement_fields"] == ["constraints"]
-        assert status["automatic_retry"] is False and not initial["artifacts"] and len(calls) == 2
+        assert initial["state"] == "clarification_required" and initial["phase"] == "read"
+        assert initial["round"] == 1 and initial["max_rounds"] == 2
+        assert initial["questions"][0]["question"] == question
+        assert not initial["automatic_retry"] and not initial["artifacts"] and not initial["advisories"]
+        assert not initial["ready_to_execute"] and "borrow_id" not in initial
+        ((packet, verdict),) = audit.decisions
+        assert packet["request"] == task and packet["disagreement_fields"] == ["constraints"]
+        assert packet["eligible_readings"] == ["verifier"] and verdict["decision"] == "clarify"
+        private_bid = owner.service.session_task(owner._sid(), "shipping")["borrow_id"]
+        audit.assert_blocked(borrows.delivery_receipt(private_bid))
+        cid = initial["clarification_id"]
+        calls = model.counts
         owner = create().owner
-        assert _query(owner)["availability"] == status and len(calls) == 2
-        recovered = _recover(owner)
-        assert recovered["encoding_recovery"]["status"] == "recovered"
+        assert _query(owner) == _recover(owner) == initial
+        assert model.counts == calls and len(audit.readers) == 2
+
+        recovered = owner.answer_clarification("shipping", clarification_id=cid, answer=answer)
+        history = [dict(question=question, answer=answer, final=answer == "unknown")]
+        assert len(audit.readers) == 4 and [role for role, _ in audit.readers] == ["fa", "verifier"] * 2
+        assert prompts[2] == prompts[3] and prompts[2]["worker_clarifications"] == history
         assert len(recovered["artifacts"]) == int(available == "TSV")
-        assert _recover(create().owner)["borrow_id"] == recovered["borrow_id"] and len(calls) == 4
+        bid = recovered["borrow_id"]
+        assert bid != private_bid and recovered["encoding_recovery"]["status"] == "recovered"
+        receipt = borrows.delivery_receipt(bid)
+        situation = receipt["request"]["situation"]
+        assert situation["constraints"] == ["tsv"]
+        if answer == "unknown":
+            assert len(audit.decisions) == 2 and recovered["fa_read"] == "verifier"
+            assert audit.decisions[-1][0]["worker_clarifications"] == history
+            audit.assert_bound(situation)
+        else:
+            assert len(audit.decisions) == 1 and recovered["fa_read"] == "agreement"
+
+        calls = model.counts
+        owner = create().owner
+        replay = owner.answer_clarification("shipping", clarification_id=cid, answer=answer)
+        for response in (replay, _query(owner), _recover(owner)):
+            assert response["borrow_id"] == bid and response["artifacts"] == recovered["artifacts"]
+        assert borrows.delivery_receipt(bid) == receipt and model.counts == calls
 
 
 class LostResponse(Exception):

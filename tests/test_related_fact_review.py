@@ -26,7 +26,26 @@ def test_full_dialogue(profile, monkeypatch):
         user = request["messages"][1]["content"].split("\n\nERA_WORKER_CONTEXT_V1")[0]
         role = active_role.get()
         calls.append((role, schema))
-        if schema in ("era_fact_inquiry_v1", "era_fact_followup_v1"):
+        if schema == "era_strict_decision_v1":
+            payload = json.loads(user)
+            assert role == "fa" and payload["positive_experience"]["items"][0]["when"] == answer
+            assert payload["fact_context"][0]["memory"][0]["statement"] == prior._TEXT
+            assert answer in payload["journal"] and statement in payload["journal"]
+            output = base(dict(request, messages=[{"content": "[СБОРКА]"}, {"content": ""}]), **kw)
+            data = dict(
+                decisions=[
+                    dict(
+                        item=0,
+                        decision="accept",
+                        reason="attributed",
+                        quote=statement,
+                        relation="complements",
+                        compared=[0],
+                        basis="The festival schedule explicitly links the year to opening night.",
+                    )
+                ]
+            )
+        elif schema in ("era_fact_inquiry_v1", "era_fact_followup_v1"):
             payload = json.loads(user)
             fake = dict(request, messages=[{"content": "[СБОРКА]"}, {"content": ""}])
             output = base(fake, **kw)
@@ -89,8 +108,11 @@ def test_full_dialogue(profile, monkeypatch):
     req2["journal"] += "\n" + answer
     result = net.dispatch("client", req2)
     assert result["state"] == "completed" and result["report_accepted"]
-    assert roles == ["strict", "practical", "context"] * 2
-    assert [role for role, _ in calls[5:9]] == ["fa", "judge", "judge", "judge"]
+    # The author's answer goes to the final FA decision, then to the publication panel.
+    assert roles == ["strict", "practical", "context"]
+    assert calls[5] == ("fa", "era_strict_decision_v1")
+    assert [role for role, _ in calls[6:] if role == "judge"] == ["judge"] * 3
+    assert result["fa_decisions"] == [dict(item=0, decision="accept", reason="attributed")]
     (decision,) = result["candidates"]
     assert decision["panel_called"] and decision["novelty"] == "related"
     assert decision["decision"] == "accepted" and len(result["admitted"]) == 1

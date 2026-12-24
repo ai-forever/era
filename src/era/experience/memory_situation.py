@@ -1,6 +1,7 @@
 """Task situation encoding and grounding used by memory selection."""
 
 from __future__ import annotations
+from .read_review import arbitrate
 from era.core.situation_schema import (
     SITUATION_ENCODING_SCHEMA as SITUATION_ENCODING_SCHEMA,
     DUAL_SCHEMA,
@@ -10,6 +11,7 @@ from era.core.situation_schema import (
 )
 
 from era.core.situation_fragments import TaskFragments
+from era.core import read_arbitration as arbitration
 from era.core.instruction_alignment import Reader, alignment_format
 from era.core.fact_vocabulary import FACT_VOCABULARY_PROMPT
 from era.core.instruction_review import agree, review_fact, seal_review
@@ -95,7 +97,9 @@ def _source_request(fragments: TaskFragments, facts: dict | None, capabilities: 
     from era.experience import beacon
 
     base = beacon.normalize_situation({"facts": facts or {}, "capabilities": capabilities or [], "constraints": constraints or []})
-    return SITUATION_ENCODER_SYSTEM + _CONTRACT, json.dumps({"fragments": fragments.items}, ensure_ascii=False), base
+    packet = {"fragments": fragments.items}
+    arbitration.supplement(packet)
+    return SITUATION_ENCODER_SYSTEM + _CONTRACT, json.dumps(packet, ensure_ascii=False), base
 
 
 def situation_from_encoding(out: dict, base: dict, *, task_text: str) -> dict:
@@ -341,7 +345,25 @@ def resolve_situation(
     system, user, base = _source_request(fragments, facts, capabilities, constraints)
     if batch_restriction is not None:
         base = beacon.normalize_situation(dict(base, batch_restriction=batch_restriction))
-    first = llm.ask_role_json("fa", "fast", system, user, repair_json=False, response_format=situation_response_format(schema=DUAL_SCHEMA))
+    from .work_order import declared_readings, fact_instructions
+
+    audit: list[dict] = []
+    bound = declared_readings(fragments, audit=audit) if current_policy() == "dual" else None
+    instructions = fact_instructions(task_text)
+    interview = arbitration.supplement({}) if not bound else ""
+    first_raw = (
+        bound[0]
+        if bound
+        else llm.ask_role_json(
+            "fa",
+            "fast",
+            system + instructions + interview + arbitration.reader_prompt("fa"),
+            user,
+            repair_json=False,
+            response_format=arbitration.reader_format(situation_response_format(schema=DUAL_SCHEMA), "fa"),
+        )
+    )
+    first = first_raw if bound else arbitration.unpack(arbitration.initial(json.loads(user), first_raw))
     if current_policy() != "dual":
         try:
             solo = review_fact(fragments, base, first)
@@ -352,18 +374,60 @@ def resolve_situation(
         except SituationEncodingError as exc:
             exc.response_sha256 = digest([first])
             raise
-    second = llm.ask_role_json(
-        "verifier", "fast", SITUATION_VERIFIER_SYSTEM + _CONTRACT, user, repair_json=False, response_format=situation_response_format(schema=DUAL_SCHEMA)
+    second_raw = (
+        bound[1]
+        if bound
+        else llm.ask_role_json(
+            "verifier",
+            "fast",
+            SITUATION_VERIFIER_SYSTEM + _CONTRACT + instructions + interview + arbitration.reader_prompt("verifier"),
+            user,
+            repair_json=False,
+            response_format=arbitration.reader_format(situation_response_format(schema=DUAL_SCHEMA), "verifier"),
+        )
     )
+    second = arbitration.unpack(second_raw)
+    if instructions:
+        from .work_order import project_response_style
+
+        first = project_response_style(fragments, first)
+        second = project_response_style(fragments, second)
     try:
         target = _confirm_target if task_scope is not None and eligible_versions is None else None
-        result, sources = agree(fragments, base, first, second, confirm_alignment=_confirm_alignment, confirm_source=_confirm_source, confirm_target=target)
+        try:
+            result, sources = agree(
+                fragments,
+                base,
+                first,
+                second,
+                confirm_alignment=_confirm_alignment,
+                confirm_source=_confirm_source,
+                confirm_target=target,
+                original_readings=[first_raw, second_raw],
+                arbitrate=arbitrate,
+                observation_only=bool(instructions),
+            )
+            if audit:
+                arbitration.bind(result, fragments, audit[0])
+        except SituationEncodingError as disagreement:
+            if getattr(disagreement, "final_arbitration", False):
+                raise
+            if not instructions or str(disagreement) != "independent_readings_disagree" or eligible_versions is not None:
+                raise
+            from .work_order import agree_on_field
+
+            confirmed = agree_on_field(fragments, first, second)
+            if not confirmed:
+                raise
+            result, sources = agree(fragments, base, *confirmed, arbitrate=arbitrate)
         result["source_conflicts"], rejected = _source_exclusions(sources, eligible_versions)
         if rejected:
             result["encoding_evidence"]["source_conflict_evidence"] = rejected
         seal_review(result)
         return beacon.normalize_situation(result)
     except SituationEncodingError as exc:
+        if getattr(exc, "final_arbitration", False):
+            raise
         exc.response_sha256 = digest([first, second])
         if task_scope is not None and eligible_versions is None and exc.catalog_evidence is None:
             from ..core.scoped_catalog import prove

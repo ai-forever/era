@@ -208,7 +208,13 @@ def _report_work(
                     else:
                         operations.checkpoint(oid, "candidates_received", {"candidates": slots})
                     state = operations.data(oid)
+                # Concurrent writes can invalidate a proposed route. Cached votes
+                # cost no new model calls, so the model budget cannot bound this loop.
+                attempts = 0
                 while not state.get("publication_settled"):
+                    if attempts >= 3:
+                        raise novelty.CorpusChanged("publication_corpus_unstable")
+                    attempts += 1
                     prepared_peers: dict[str, tuple[str, str]] = {}
                     planned: dict[str, dict] = {}
                     comparisons: dict[int, tuple[dict, dict]] = {}
@@ -285,7 +291,15 @@ def _report_work(
                                 )
                                 candidate = save_candidate("encoded", prepared)
                         elif "spec" not in candidate:
-                            spec = memory.typify(raw_experience, a["class_key"], a["env"])
+                            from .work_order import WorkOrderConflict
+
+                            try:
+                                spec = memory.typify(raw_experience, a["class_key"], a["env"])
+                            except WorkOrderConflict as conflict:
+                                # Conclusive semantic refusals belong to this candidate. Keep
+                                # malformed answers and transport failures on the recovery path.
+                                save_candidate("order_rejected", {"skipped": {"reason": "work_order_" + conflict.conflict}})
+                                continue
                             candidate = save_candidate("encoded", {"spec": spec})
                         if "artifact_id" not in candidate:
                             spec = candidate["spec"]

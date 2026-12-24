@@ -123,7 +123,7 @@ class MemoryRows(Records):
     def class_hub(self, class_key: str, exclude: str, canon_status: str) -> str | None:
         """Prefer a canonical artifact when picking a class hub; exclude the requested ID."""
         row = self._db.execute(
-            "SELECT id FROM artifacts WHERE class_key=? AND retired=0 AND id!=? ORDER BY (status=?) DESC, created_at DESC LIMIT 1",
+            "SELECT id FROM artifacts WHERE class_key=? AND retired=0 AND status NOT IN ('fa_unreviewed','fa_selected') AND id!=? ORDER BY (status=?) DESC, created_at DESC LIMIT 1",
             (class_key, exclude, canon_status),
         ).fetchone()
         return row[0] if row else None

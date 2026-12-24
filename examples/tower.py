@@ -1,8 +1,8 @@
 """Run with the Era interpreter and a learning-enabled demo owner's config.
 
 The frame marks are synthetic. This example can call models and publish to the
-configured namespace. Use a disposable demo installation. A pending question
-ends the demo without an invented answer or a claim of publication.
+configured namespace. Use a disposable demo installation. The fixture has no
+extra observations, so it answers an FA question once with "unknown".
 """
 
 import json
@@ -40,8 +40,22 @@ def handoff(config):
                     collect_experience=writer,
                 )
                 reply = owner.query(key)
+                if reply.get("state") == "clarification_required" and reply.get("phase") == "read":
+                    reply = owner.answer_clarification(key, clarification_id=reply["clarification_id"], answer="unknown")
+                if reply.get("state") in {"clarification_required", "declined", "cancelled"}:
+                    print(f"{level} retrieval stopped ({reply['state']}).")
+                    return
+                recovery = reply.get("encoding_recovery")
+                if (
+                    reply.get("clarification")
+                    or (recovery and recovery.get("status") != "recovered")
+                    or (reply.get("availability") or {}).get("status") == "unavailable"
+                ):
+                    print(f"{level} retrieval needs clarification or recovery. Stopping.")
+                    return
                 if not writer:
-                    delivered = versions(reply["artifacts"])
+                    cards = reply["advisories"] if reply.get("memory_mode") in {"solo", "anarchy"} else reply["artifacts"]
+                    delivered = versions(cards)
                     print("L04 revisions delivered on L05:", sorted(admitted & delivered))
 
                 # Count from the input itself. Delivery alone does not establish use.
@@ -73,16 +87,12 @@ def handoff(config):
                         "context_id": opened["experience_request"]["context_id"],
                         "items": [item],
                     }
-                report = owner.submit_report(
-                    key,
-                    outcome="success",
-                    result=result,
-                    journal=journal,
-                    publish=writer,
-                    positive_experience=proposal,
-                )
-                if report.get("state") == "clarification_required":
-                    print("FA requested clarification. Stopping before publication.")
+                draft = {"outcome": "success", "result": result, "journal": journal, "publish": writer, "positive_experience": proposal}
+                report = owner.submit_report(key, **draft)
+                if writer and report.get("state") == "clarification_required" and report.get("clarification_id"):
+                    report = owner.submit_report(key, **draft, clarification_id=report["clarification_id"], clarification_answer="unknown")
+                if report.get("state") in {"clarification_required", "declined", "cancelled"}:
+                    print("No publication confirmed.")
                     print(json.dumps(report, indent=2, ensure_ascii=False))
                     return
                 if writer:

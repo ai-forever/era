@@ -54,8 +54,11 @@ class WeightRecords(Records):
 
     def graph(self) -> tuple[list[str], list[Row]]:
         """Read active artifact IDs and candidate edges for structural scoring."""
-        nodes = [r[0] for r in self._db.execute("SELECT id FROM artifacts WHERE retired=0")]
-        edges = self._db.execute("SELECT src,dst,rel FROM links").fetchall()
+        nodes = [r[0] for r in self._db.execute("SELECT id FROM artifacts WHERE retired=0 AND status NOT IN ('fa_unreviewed','fa_selected')")]
+        edges = self._db.execute("""SELECT l.src,l.dst,l.rel FROM links l
+           JOIN artifacts a ON a.id=l.src JOIN artifacts b ON b.id=l.dst
+           WHERE a.status NOT IN ('fa_unreviewed','fa_selected')
+             AND b.status NOT IN ('fa_unreviewed','fa_selected')""").fetchall()
         return nodes, edges
 
     def active_inputs(self, ids: Sequence[str] | None = None) -> list[Row]:

@@ -11,15 +11,16 @@ profile = pend.profile
 pytestmark = pend.pytestmark
 
 
-@pytest.mark.parametrize("mode", ["soft", "strict"])
+@pytest.mark.parametrize("mode", ["soft", "bastion"], ids=["legacy-context-cannot-override-owner", "bastion"])
 def test_ack_then_late_evidence_survives_restart(profile, monkeypatch, mode):
     with decision_mode(mode):
         net, request, seen, first = pend._pending(profile, monkeypatch)
+        assert net.owner.memory_mode == "bastion"
         ack = net.dispatch("client", dict(request, clarification_id=first["clarification_id"]))
         assert ack["fact_states"] == first["fact_states"] and not ack["admitted"]
         assert len(fact_pending.entries(net)) == 1
         restarted = pend.prior.lab._owner(profile[0])
-        assert len(fact_pending.entries(restarted)) == 1
+        assert restarted.owner.memory_mode == "bastion" and len(fact_pending.entries(restarted)) == 1
         (receipt,) = pend._register(restarted)
         assert receipt["state"] == "completed" and len(receipt["admitted"]) == 1
         assert [row["verified_origins"] for row in seen] == [0, 1]

@@ -1,0 +1,248 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="339" viewBox="0 0 1200 339" role="img" aria-labelledby="name description">
+  <title id="name">Era modes</title>
+  <desc id="description">The Foundation Agent in protective armor for Bastion, wearing the standard peaked cap in Solo, and represented by its peaked cap on an empty deck chair beside a cocktail in Anarchy. All three use a single beacon graph.</desc>
+  <defs>
+    <linearGradient id="steel" x2=".35" y2="1">
+      <stop stop-color="#fff" />
+      <stop offset=".64" stop-color="#f6fbff" />
+      <stop offset="1" stop-color="#bad3e2" />
+    </linearGradient>
+    <linearGradient id="black" x2=".35" y2="1">
+      <stop stop-color="#395470" />
+      <stop offset="1" stop-color="#0b1c34" />
+    </linearGradient>
+    <linearGradient id="aqua" x2="0" y2="1">
+      <stop stop-color="#66F1D1" />
+      <stop offset="1" stop-color="#12A799" />
+    </linearGradient>
+    <pattern id="grid" width="36" height="36" patternUnits="userSpaceOnUse">
+      <circle cx="18" cy="18" r="1.8" fill="#AEC4D7" opacity=".42" />
+    </pattern>
+  </defs>
+  <rect x="0" y="0" width="1200" height="339" rx="32" fill="#F1F7FB" stroke="none" stroke-width="4" />
+  <rect x="0" y="0" width="1200" height="339" rx="32" fill="url(#grid)" stroke="none" stroke-width="4" />
+  <rect x="28" y="20" width="364" height="299" rx="23" fill="#FFFFFF" stroke="#C8DCEA" stroke-width="2" />
+  <g transform="translate(210 146) scale(.80)">
+    <ellipse cx="-2" cy="111" rx="113" ry="12" fill="#C6D9E5" />
+    <g transform="translate(-35 0) scale(1) rotate(0)">
+      <rect x="-21" y="62" width="42" height="37" rx="11" fill="url(#black)" stroke="#102740" stroke-width="4" />
+      <rect x="-27" y="83" width="54" height="23" rx="11" fill="url(#steel)" stroke="#102740" stroke-width="4" />
+      <path d="M-17 99H15" fill="none" stroke="#20C4AD" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+    <g transform="translate(35 0) scale(1) rotate(0)">
+      <rect x="-21" y="62" width="42" height="37" rx="11" fill="url(#black)" stroke="#102740" stroke-width="4" />
+      <rect x="-27" y="83" width="54" height="23" rx="11" fill="url(#steel)" stroke="#102740" stroke-width="4" />
+      <path d="M-17 99H15" fill="none" stroke="#20C4AD" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+    <rect x="-64" y="17" width="120" height="75" rx="22" fill="url(#black)" stroke="#102740" stroke-width="4" />
+    <g transform="translate(-70 28) rotate(23)">
+      <rect x="-16" y="-4" width="32" height="49" rx="15" fill="url(#black)" stroke="#102740" stroke-width="4" />
+      <rect x="-18" y="10" width="36" height="36" rx="13" fill="url(#steel)" stroke="#102740" stroke-width="4" />
+      <path d="M-13 34H13" fill="none" stroke="#20C4AD" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" />
+      <ellipse cx="0" cy="55" rx="14" ry="13" fill="url(#black)" stroke="#102740" stroke-width="4" />
+    </g>
+    <path d="M-96 30 Q-82 21 -62 35 L-58 52 L-99 54Z" fill="#517395" stroke="#102740" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" />
+    <rect x="-60" y="36" width="93" height="46" rx="11" fill="#547691" stroke="#102740" stroke-width="4" />
+    <rect x="-52" y="47" width="24" height="27" rx="5" fill="#294867" stroke="#102740" stroke-width="3" />
+    <path d="M-47 54h14" fill="none" stroke="#8BAABD" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" />
+    <rect x="-24" y="47" width="24" height="27" rx="5" fill="#294867" stroke="#102740" stroke-width="3" />
+    <path d="M-19 54h14" fill="none" stroke="#8BAABD" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" />
+    <rect x="4" y="47" width="24" height="27" rx="5" fill="#294867" stroke="#102740" stroke-width="3" />
+    <path d="M9 54h14" fill="none" stroke="#8BAABD" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" />
+    <rect x="-48" y="31" width="20" height="9" rx="3" fill="#20C4AD" stroke="#102740" stroke-width="2" />
+    <path d="M-77 -86 V-125" fill="none" stroke="#102740" stroke-width="5" stroke-linejoin="round" stroke-linecap="round" />
+    <circle cx="-77" cy="-126" r="4" fill="#20C4AD" stroke="#102740" stroke-width="3" />
+    <g transform="translate(-8 -2) rotate(-4)">
+      <ellipse cx="-67" cy="-64" rx="30" ry="31" fill="url(#black)" stroke="#102740" stroke-width="5" />
+      <ellipse cx="-67" cy="-64" rx="19" ry="19" fill="#20C4AD" stroke="#102740" stroke-width="4" />
+      <ellipse cx="-67" cy="-64" rx="11" ry="11" fill="#102740" stroke="none" stroke-width="3" />
+      <rect x="-100" y="-34" width="18" height="37" rx="8" fill="#20C4AD" stroke="#102740" stroke-width="4" />
+      <ellipse cx="67" cy="-64" rx="30" ry="31" fill="url(#black)" stroke="#102740" stroke-width="5" />
+      <ellipse cx="67" cy="-64" rx="19" ry="19" fill="#20C4AD" stroke="#102740" stroke-width="4" />
+      <ellipse cx="67" cy="-64" rx="11" ry="11" fill="#102740" stroke="none" stroke-width="3" />
+      <rect x="82" y="-34" width="18" height="37" rx="8" fill="#20C4AD" stroke="#102740" stroke-width="4" />
+      <path d="M-91 -28 C-91 -80 -49 -94 0 -94 C49 -94 91 -80 91 -28 Q95 36 0 35 Q-95 36 -91 -28Z" fill="url(#steel)" stroke="#102740" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" />
+      <g transform="translate(-41 -21) scale(1) rotate(33)">
+        <ellipse cx="0" cy="0" rx="27" ry="32" fill="url(#black)" stroke="#102740" stroke-width="3" />
+      </g>
+      <ellipse cx="-39" cy="-20" rx="17" ry="20" fill="#20C4AD" stroke="none" stroke-width="3" />
+      <ellipse cx="-39" cy="-21" rx="14.7" ry="17" fill="#102740" stroke="none" stroke-width="3" />
+      <ellipse cx="-44" cy="-27" rx="6.6" ry="7.2" fill="#FFFFFF" stroke="none" stroke-width="3" />
+      <ellipse cx="-33" cy="-16" rx="3" ry="3" fill="#FFFFFF" stroke="none" stroke-width="3" />
+      <ellipse cx="-67" cy="0" rx="11" ry="6" fill="#FFABB0" stroke="none" stroke-width="3" />
+      <g transform="translate(41 -21) scale(1) rotate(-33)">
+        <ellipse cx="0" cy="0" rx="27" ry="32" fill="url(#black)" stroke="#102740" stroke-width="3" />
+      </g>
+      <ellipse cx="39" cy="-20" rx="17" ry="20" fill="#20C4AD" stroke="none" stroke-width="3" />
+      <ellipse cx="39" cy="-21" rx="14.7" ry="17" fill="#102740" stroke="none" stroke-width="3" />
+      <ellipse cx="34" cy="-27" rx="6.6" ry="7.2" fill="#FFFFFF" stroke="none" stroke-width="3" />
+      <ellipse cx="45" cy="-16" rx="3" ry="3" fill="#FFFFFF" stroke="none" stroke-width="3" />
+      <ellipse cx="67" cy="0" rx="11" ry="6" fill="#FFABB0" stroke="none" stroke-width="3" />
+      <path d="M-9 -9Q0 -14 9 -9Q6 -2 0 -2Q-6 -2 -9 -9Z" fill="#102740" stroke="#102740" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+      <path d="M-8 7Q0 24 8 7L0 3Z" fill="#FF919F" stroke="#102740" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+      <path d="M0 -4 V3 Q-8 12 -14 5 M0 3Q8 12 14 5" fill="none" stroke="#102740" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+      <path d="M-91 -32 Q-105 -117 -28 -126 Q3 -133 34 -124 Q96 -111 92 -34 L79 -28 L71 -54 Q0 -68 -72 -53 L-81 -27Z" fill="url(#black)" stroke="#102740" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M-81 -73 Q-72 -114 -32 -117 L-42 -84Z" fill="#527291" stroke="none" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M44 -118 Q72 -109 79 -80 L56 -90Z" fill="#527291" stroke="none" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M-26 -124 Q-31 -103 -36 -82 L-13 -87 L-6 -127Z" fill="#496887" stroke="none" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" />
+      <rect x="-23" y="-120" width="46" height="34" rx="8" fill="#476B89" stroke="#102740" stroke-width="4" />
+      <path d="M-11 -105 L0 -111 L11 -105 V-99 L0 -105 L-11 -99Z" fill="#FFD454" stroke="none" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M-90 -64 Q0 -88 90 -64 L85 -48 Q0 -67 -85 -48 Z" fill="#6789A3" stroke="#102740" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M-75 -59 Q-49 -64 -24 -65" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" />
+      <rect x="-101" y="-65" width="20" height="45" rx="7" fill="#355575" stroke="#102740" stroke-width="4" />
+      <rect x="-97" y="-55" width="10" height="21" rx="4" fill="#20C4AD" stroke="none" stroke-width="0" />
+      <rect x="81" y="-65" width="20" height="45" rx="7" fill="#355575" stroke="#102740" stroke-width="4" />
+      <rect x="87" y="-55" width="10" height="21" rx="4" fill="#20C4AD" stroke="none" stroke-width="0" />
+    </g>
+    <g transform="translate(62 51) rotate(6)">
+      <path d="M0 -46 Q18 -33 46 -30 V-1 Q46 42 0 62 Q-46 42 -46 -1 V-30 Q-19 -33 0 -46Z" fill="#6587A8" stroke="#102740" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M0 -36 Q13 -26 37 -23 V-1 Q37 35 0 52 Q-37 35 -37 -1 V-23 Q-13 -26 0 -36Z" fill="#2B4767" stroke="#102740" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M0 -32 L0 47 Q-30 30 -33 4 V-20 Q-16 -23 0 -32" fill="#3B6084" stroke="none" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" />
+      <rect x="-28" y="-15" width="56" height="17" rx="6" fill="#20C4AD" stroke="#102740" stroke-width="3" />
+      <path d="M-20 -9 H9" fill="none" stroke="#D0FFFB" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M-15 18l15 -8 15 8" fill="none" stroke="#FFD454" stroke-width="5" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M-15 29l15 -8 15 8" fill="none" stroke="#FFD454" stroke-width="5" stroke-linejoin="round" stroke-linecap="round" />
+      <circle cx="-34" cy="11" r="2" fill="#FFFFFF" stroke="none" stroke-width="0" />
+      <circle cx="34" cy="11" r="2" fill="#FFFFFF" stroke="none" stroke-width="0" />
+    </g>
+  </g>
+  <text x="210" y="271" text-anchor="middle" font-family="Arial, sans-serif" font-size="32" fill="#102740" font-weight="700">Bastion</text>
+  <text x="210" y="303" text-anchor="middle" font-family="Arial, sans-serif" font-size="23" fill="#425D74" font-weight="400">FA, verifier and judges</text>
+  <rect x="418" y="20" width="364" height="299" rx="23" fill="#FFFFFF" stroke="#C8DCEA" stroke-width="2" />
+  <g transform="translate(600 146) scale(.80)">
+    <ellipse cx="0" cy="111" rx="85" ry="11" fill="#C6D9E5" stroke="none" stroke-width="3" />
+    <g transform="translate(-35 0) scale(1) rotate(0)">
+      <rect x="-21" y="62" width="42" height="37" rx="11" fill="url(#black)" stroke="#102740" stroke-width="4" />
+      <rect x="-27" y="83" width="54" height="23" rx="11" fill="url(#steel)" stroke="#102740" stroke-width="4" />
+      <path d="M-17 99H15" fill="none" stroke="#20C4AD" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+    <g transform="translate(35 0) scale(1) rotate(0)">
+      <rect x="-21" y="62" width="42" height="37" rx="11" fill="url(#black)" stroke="#102740" stroke-width="4" />
+      <rect x="-27" y="83" width="54" height="23" rx="11" fill="url(#steel)" stroke="#102740" stroke-width="4" />
+      <path d="M-17 99H15" fill="none" stroke="#20C4AD" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+    <rect x="-53" y="7" width="106" height="82" rx="30" fill="url(#steel)" stroke="#102740" stroke-width="5" />
+    <rect x="-32" y="35" width="64" height="36" rx="13" fill="url(#black)" stroke="#102740" stroke-width="3" />
+    <rect x="-20" y="46" width="31" height="5" rx="2" fill="#20C4AD" stroke="none" stroke-width="2" />
+    <rect x="-20" y="56" width="22" height="5" rx="2" fill="#20C4AD" stroke="none" stroke-width="2" />
+    <ellipse cx="19" cy="54" rx="4" ry="4" fill="#20C4AD" stroke="none" stroke-width="3" />
+    <g transform="translate(-55 31) scale(1) rotate(-17)">
+      <rect x="-16" y="-4" width="32" height="49" rx="15" fill="url(#black)" stroke="#102740" stroke-width="4" />
+      <rect x="-18" y="10" width="36" height="36" rx="13" fill="url(#steel)" stroke="#102740" stroke-width="4" />
+      <path d="M-13 34H13" fill="none" stroke="#20C4AD" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" />
+      <ellipse cx="0" cy="55" rx="14" ry="13" fill="url(#black)" stroke="#102740" stroke-width="4" />
+    </g>
+    <g transform="translate(55 31) scale(1) rotate(135)">
+      <rect x="-16" y="-4" width="32" height="49" rx="15" fill="url(#black)" stroke="#102740" stroke-width="4" />
+      <rect x="-18" y="10" width="36" height="36" rx="13" fill="url(#steel)" stroke="#102740" stroke-width="4" />
+      <path d="M-13 34H13" fill="none" stroke="#20C4AD" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" />
+      <ellipse cx="0" cy="55" rx="14" ry="13" fill="url(#black)" stroke="#102740" stroke-width="4" />
+    </g>
+    <g transform="translate(0 0) scale(1) rotate(-3)">
+      <ellipse cx="-67" cy="-64" rx="30" ry="31" fill="url(#black)" stroke="#102740" stroke-width="5" />
+      <ellipse cx="-67" cy="-64" rx="19" ry="19" fill="#20C4AD" stroke="#102740" stroke-width="4" />
+      <ellipse cx="-67" cy="-64" rx="11" ry="11" fill="#102740" stroke="none" stroke-width="3" />
+      <rect x="-100" y="-34" width="18" height="37" rx="8" fill="#20C4AD" stroke="#102740" stroke-width="4" />
+      <ellipse cx="67" cy="-64" rx="30" ry="31" fill="url(#black)" stroke="#102740" stroke-width="5" />
+      <ellipse cx="67" cy="-64" rx="19" ry="19" fill="#20C4AD" stroke="#102740" stroke-width="4" />
+      <ellipse cx="67" cy="-64" rx="11" ry="11" fill="#102740" stroke="none" stroke-width="3" />
+      <rect x="82" y="-34" width="18" height="37" rx="8" fill="#20C4AD" stroke="#102740" stroke-width="4" />
+      <path d="M-91 -28 C-91 -80 -49 -94 0 -94 C49 -94 91 -80 91 -28 Q95 36 0 35 Q-95 36 -91 -28Z" fill="url(#steel)" stroke="#102740" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" />
+      <g transform="translate(-41 -21) scale(1) rotate(33)">
+        <ellipse cx="0" cy="0" rx="27" ry="32" fill="url(#black)" stroke="#102740" stroke-width="3" />
+      </g>
+      <ellipse cx="-39" cy="-20" rx="17" ry="20" fill="#20C4AD" stroke="none" stroke-width="3" />
+      <ellipse cx="-39" cy="-21" rx="14.7" ry="17" fill="#102740" stroke="none" stroke-width="3" />
+      <ellipse cx="-44" cy="-27" rx="6.6" ry="7.2" fill="#FFFFFF" stroke="none" stroke-width="3" />
+      <ellipse cx="-33" cy="-16" rx="3" ry="3" fill="#FFFFFF" stroke="none" stroke-width="3" />
+      <ellipse cx="-67" cy="0" rx="11" ry="6" fill="#FFABB0" stroke="none" stroke-width="3" />
+      <g transform="translate(41 -21) scale(1) rotate(-33)">
+        <ellipse cx="0" cy="0" rx="27" ry="32" fill="url(#black)" stroke="#102740" stroke-width="3" />
+      </g>
+      <ellipse cx="39" cy="-20" rx="17" ry="20" fill="#20C4AD" stroke="none" stroke-width="3" />
+      <ellipse cx="39" cy="-21" rx="14.7" ry="17" fill="#102740" stroke="none" stroke-width="3" />
+      <ellipse cx="34" cy="-27" rx="6.6" ry="7.2" fill="#FFFFFF" stroke="none" stroke-width="3" />
+      <ellipse cx="45" cy="-16" rx="3" ry="3" fill="#FFFFFF" stroke="none" stroke-width="3" />
+      <ellipse cx="67" cy="0" rx="11" ry="6" fill="#FFABB0" stroke="none" stroke-width="3" />
+      <path d="M-9 -9Q0 -14 9 -9Q6 -2 0 -2Q-6 -2 -9 -9Z" fill="#102740" stroke="#102740" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+      <path d="M-8 7Q0 24 8 7L0 3Z" fill="#FF919F" stroke="#102740" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+      <path d="M0 -4 V3 Q-8 12 -14 5 M0 3Q8 12 14 5" fill="none" stroke="#102740" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+      <path d="M-59 -70L-84 -95Q-92 -102 -78 -108L-14 -130Q0 -135 14 -130L78 -108Q92 -102 84 -95L59 -70Z" fill="#3054A3" stroke="#102740" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" />
+      <path d="M-65 -88Q0 -99 65 -88V-70H-65Z" fill="#20C4AD" stroke="#102740" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+      <path d="M-68 -72Q0 -85 68 -72 Q57 -45 0 -57Q-57 -45 -68 -72Z" fill="url(#black)" stroke="#102740" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+      <path d="M-21 -109L0 -118L21 -109Q20 -84 0 -78Q-20 -84 -21 -109Z" fill="#FFD457" stroke="#102740" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+      <path d="M0 -110L4 -103L13 -102L6 -96L8 -89L0 -94L-8 -89L-6 -96L-13 -102L-4 -103Z" fill="#102740" stroke="#102740" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+      <path d="M-44 -66Q-34 -64 -24 -65" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+      <ellipse cx="40" cy="-22" rx="35" ry="34" fill="none" stroke="#102740" stroke-width="6" />
+      <ellipse cx="40" cy="-22" rx="35" ry="34" fill="none" stroke="#20C4AD" stroke-width="3" />
+      <path d="M66 2L83 20" fill="none" stroke="#102740" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+  </g>
+  <text x="600" y="271" text-anchor="middle" font-family="Arial, sans-serif" font-size="32" fill="#102740" font-weight="700">Solo</text>
+  <text x="600" y="303" text-anchor="middle" font-family="Arial, sans-serif" font-size="23" fill="#425D74" font-weight="400">The FA decides alone</text>
+  <rect x="808" y="20" width="364" height="299" rx="23" fill="#FFFFFF" stroke="#C8DCEA" stroke-width="2" />
+  <g transform="translate(990 146) scale(.80)">
+    <g transform="translate(-10 0)">
+      <ellipse cx="-26" cy="112" rx="118" ry="10" fill="#C6D9E5" />
+      <ellipse cx="116" cy="109" rx="55" ry="7" fill="#C6D9E5" />
+      <path d="M-91 102L54 39 M-53 45L54 99" fill="none" stroke="#102740" stroke-width="15" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M-91 102L54 39 M-53 45L54 99" fill="none" stroke="#ECB468" stroke-width="9" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M-126 108L17 45" fill="none" stroke="#102740" stroke-width="16" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M-126 108L17 45" fill="none" stroke="#ECB468" stroke-width="10" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M-98 45L47 109" fill="none" stroke="#102740" stroke-width="16" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M-98 45L47 109" fill="none" stroke="#ECB468" stroke-width="10" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M-125 108L-91 102 M47 109L54 99" fill="none" stroke="#102740" stroke-width="14" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M-125 108L-91 102 M47 109L54 99" fill="none" stroke="#ECB468" stroke-width="8" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M-136 -101L-98 42 M-17 -111L26 31" fill="none" stroke="#102740" stroke-width="16" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M-136 -101L-98 42 M-17 -111L26 31" fill="none" stroke="#ECB468" stroke-width="10" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M-139 -101L-10 -112" fill="none" stroke="#102740" stroke-width="15" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M-139 -101L-10 -112" fill="none" stroke="#ECB468" stroke-width="9" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M-135 -100 L-17 -110 Q-9 -32 10 5 Q26 27 55 36 L-47 57 Q-82 57 -102 21 Q-119 -9 -135 -100Z" fill="#FFFFFF" stroke="#102740" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M-132 -99 l12 -1 Q-113 -16 -87 20 Q-77 44 -39 52 l-13 2 Q-89 49 -99 22 Q-124 -13 -132 -99Z" fill="#7ADBCD" stroke="none" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M-108 -101 l12 -1 Q-89 -20 -63 16 Q-54 40 -16 48 l-13 2 Q-66 45 -75 18 Q-100 -17 -108 -101Z" fill="#7ADBCD" stroke="none" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M-84 -103 l12 -1 Q-65 -24 -39 12 Q-31 36 7 44 l-13 2 Q-43 41 -51 14 Q-76 -21 -84 -103Z" fill="#7ADBCD" stroke="none" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M-60 -105 l12 -1 Q-41 -28 -15 8 Q-8 32 30 40 l-13 2 Q-20 37 -27 10 Q-52 -25 -60 -105Z" fill="#7ADBCD" stroke="none" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M-36 -107 l12 -1 Q-17 -32 9 4 Q15 28 53 36 l-13 2 Q3 33 -3 6 Q-28 -29 -36 -107Z" fill="#7ADBCD" stroke="none" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M-135 -100 L-17 -110 Q-9 -32 10 5 Q26 27 55 36 L-47 57 Q-82 57 -102 21 Q-119 -9 -135 -100Z" fill="none" stroke="#102740" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M-137 -100L-98 43L-58 57L56 38" fill="none" stroke="#102740" stroke-width="16" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M-137 -100L-98 43L-58 57L56 38" fill="none" stroke="#ECB468" stroke-width="10" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M-111 -1L-53 9L-60 55" fill="none" stroke="#102740" stroke-width="14" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M-111 -1L-53 9L-60 55" fill="none" stroke="#ECB468" stroke-width="8" stroke-linejoin="round" stroke-linecap="round" />
+      <circle cx="-98" cy="43" r="6" fill="url(#steel)" stroke="#102740" stroke-width="3" />
+      <circle cx="-59" cy="56" r="6" fill="url(#steel)" stroke="#102740" stroke-width="3" />
+      <circle cx="-110" cy="-1" r="5" fill="url(#steel)" stroke="#102740" stroke-width="3" />
+      <ellipse cx="-11" cy="39" rx="58" ry="8" fill="#71A7B3" />
+      <g transform="translate(-10 83) rotate(-7) scale(.86)">
+        <path d="M-59 -70L-84 -95Q-92 -102 -78 -108L-14 -130Q0 -135 14 -130L78 -108Q92 -102 84 -95L59 -70Z" fill="#3054A3" stroke="#102740" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" />
+        <path d="M-65 -88Q0 -99 65 -88V-70H-65Z" fill="#20C4AD" stroke="#102740" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+        <path d="M-68 -72Q0 -85 68 -72 Q57 -45 0 -57Q-57 -45 -68 -72Z" fill="url(#black)" stroke="#102740" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+        <path d="M-21 -109L0 -118L21 -109Q20 -84 0 -78Q-20 -84 -21 -109Z" fill="#FFD457" stroke="#102740" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+        <path d="M0 -110L4 -103L13 -102L6 -96L8 -89L0 -94L-8 -89L-6 -96L-13 -102L-4 -103Z" fill="#102740" stroke="#102740" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+        <path d="M-44 -66Q-34 -64 -24 -65" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+      </g>
+      <circle cx="-41" cy="70" r="5" fill="url(#steel)" stroke="#102740" stroke-width="3" />
+    </g>
+    <rect x="108" y="43" width="13" height="59" rx="5" fill="#F4BF78" stroke="#102740" stroke-width="4" />
+    <rect x="81" y="98" width="68" height="10" rx="5" fill="#F4BF78" stroke="#102740" stroke-width="4" />
+    <rect x="65" y="35" width="102" height="13" rx="6" fill="#F4BF78" stroke="#102740" stroke-width="4" />
+    <path d="M76 39H151" fill="none" stroke="#FFE5A9" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" />
+    <g transform="translate(119 1) scale(1.33)">
+      <path d="M-9 -26 L-1 -57 L15 -62" fill="none" stroke="#102740" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M-5 -44 L-38 -72" fill="none" stroke="#102740" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+      <g transform="translate(-36 -69) rotate(-29)">
+        <path d="M-23 4 Q0 -22 23 4Z" fill="#FF8892" stroke="#102740" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" />
+        <path d="M-7 4L0 -8 8 4Z" fill="#FFFFFF" stroke="none" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" />
+        <circle cx="0" cy="-10" r="2" fill="#FFD454" stroke="#102740" stroke-width="2" />
+      </g>
+      <path d="M-22 -45 L-16 -23 Q-12 -12 -15 -3 Q-19 13 0 15 Q19 13 15 -3 Q12 -12 16 -23 L22 -45Z" fill="url(#steel)" stroke="#102740" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M-15 -35 Q-4 -38 0 -35 T15 -35 Q6 -13 11 -1 Q14 11 0 11 Q-14 11 -11 -1Q-6 -13 -15 -35Z" fill="#FFD454" stroke="none" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M-10 -12 Q0 -7 10 -12 L11 0 Q13 11 0 11 Q-13 11 -11 0Z" fill="#FF8371" stroke="none" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M0 16V22M-9 23 H9" fill="none" stroke="#102740" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="M-9 -30L-7 -21 M-7 -4L-7 0" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" />
+      <circle cx="20" cy="-41" r="10" fill="#FFAA3C" stroke="#102740" stroke-width="2.7" />
+      <circle cx="20" cy="-41" r="6" fill="#FFD454" stroke="#FFFFFF" stroke-width="1.5" />
+    </g>
+  </g>
+  <text x="990" y="271" text-anchor="middle" font-family="Arial, sans-serif" font-size="32" fill="#102740" font-weight="700">Anarchy</text>
+  <text x="990" y="303" text-anchor="middle" font-family="Arial, sans-serif" font-size="23" fill="#425D74" font-weight="400">Trusted imports</text>
+</svg>

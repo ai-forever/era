@@ -106,9 +106,10 @@ def test_signed_group_keeps_only_rows_with_explicit_fa_support(profile, monkeypa
     item = selected[0]
     assert item["evidence"].endswith(" " + digest(capture["rows"][1]))
     assert "billing.list_invoices" in item["result"] and "billing.show_invoice" in item["result"]
-    group.disagreement._readers(model, monkeypatch, "omit-verifier")
+    audit = group.disagreement._readers(model, monkeypatch, "omit-verifier", decision="fa")
     _, _, query, delivery = lab._open(network, "recipient", group.disagreement._TASK)
-    frozen = group.disagreement._empty_execution(delivery, group.disagreement._SOURCE)
+    assert len(audit.decisions) == 1
+    frozen = group._confirmed_catalog_read(delivery, audit, [ref])
     (note,) = delivery["advisories"]
     assert note["mode"] == "advice_only" and note["executable"] is False
     assert dict(id=note["id"], version=note["version"]) == ref
@@ -118,5 +119,6 @@ def test_signed_group_keeps_only_rows_with_explicit_fa_support(profile, monkeypa
     assert lab._owner(create).dispatch("client", query) == delivery
     assert memory.revoke(ref["id"], "Withdraw the selected catalogue")["revoked"]
     redelivery = lab._owner(create).dispatch("client", query)
-    assert not redelivery["advisories"] and group.disagreement._empty_execution(redelivery, group.disagreement._SOURCE) == frozen
+    assert not redelivery["advisories"] and group.disagreement._empty_execution(redelivery) == frozen
+    assert len(audit.decisions) == 1
     assert model.counts == count and len(calls) == 1

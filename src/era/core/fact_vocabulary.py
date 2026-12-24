@@ -17,8 +17,21 @@ Use lower-case English words. Preserve possessive markers in a subject phrase.
 Encode the same directed fact consistently on storage and retrieval. Keep distinct roles,
 events and units distinct, including absolute quantities, ratios and percentage points.
 If the question does not specify a unit, leave the unit open. Never infer a conversion.
-Keep the exact role, direction, event and qualifiers. Keep instance, time and polarity
-in the evidence. Never put the answer in these labels or generalize an unknown link.
+Each side of the relation must be a noun phrase of one to ten alphabetic words.
+Repeat the attribute verbatim in goal and relation. Use exactly one separator " to ".
+Put the concrete entity type on the left. Keep the role, direction, event and unit
+of the measured attribute on the right, using compact noun compounds.
+For example: goal "identify delivered cargo weight kg", relation
+"shipment to delivered cargo weight kg". Keep instance, time, polarity, logical
+conditions, comparisons and source requirements in the evidence or applicable
+structured fields. Do not lose qualifiers. Never put the answer in the labels or
+generalize an unknown link. Exclude articles with numerals and connecting words
+such as "of", "for", "in", "at", "by", "or", "both", "latest" from the labels.
+Check both noun phrases token by token before returning them. Reserved words are
+forbidden even as nouns or modifiers. Prefer a precise noun synonym when one
+exists. Report qualifiers remain in the statement and original question, including
+version selection, membership, ordinal position, location and period. Never turn
+these qualifications into a different relationship or discard them from the fact.
 """
 _PHRASE = re.compile(r"[a-z]+(?: [a-z]+){0,9}")
 # A possessive is part of the subject, never a free punctuation filter.
@@ -46,6 +59,11 @@ _UNSAFE = frozenset(
     "one two three four five six seven eight nine ten zero single multiple "
     "access permission authorization source evidence verify calculate unknown unresolved unspecified".split()
 )
+
+
+# The two encoders share the parser's reserved words. Do not repair or relax a
+# rejected relation when it is committed or used for retrieval.
+FACT_VOCABULARY_PROMPT += "Reserved label words (except the single separator): " + ", ".join(sorted(_UNSAFE | {"to"})) + ".\n"
 
 
 def _label(value: str) -> str:
@@ -76,3 +94,50 @@ def canonical_pair(goal: str, relation: str) -> tuple[str, str]:
 def directed_fact(goal: str, relation: str) -> bool:
     """Check that the information goal names exactly the directed target."""
     return _directed(_label(goal), _label(relation)) is not None
+
+
+def address_error(goal: str, relation: str) -> dict | None:
+    """Diagnose the existing grammar without rewriting either input label."""
+    if directed_fact(goal, relation):
+        return None
+    verb, _, attr = _label(goal).partition(" ")
+    subject, _, target = _label(relation).replace("’", "'").partition(" to ")
+    stems = [w.removesuffix("'s").removesuffix("'") for w in subject.split()]
+    named = stems + _ALIASES.get(target, target).split() + _ALIASES.get(attr, attr).split()
+    reserved = sorted((_UNSAFE | {"to"}).intersection(named))
+    if not subject or not target or "to" in stems + target.split():
+        reason = "relation_separator"
+    elif reserved:
+        reason = "reserved_label"
+    elif verb not in _READ:
+        reason = "information_goal"
+    elif not _SUBJECT.fullmatch(subject) or not _PHRASE.fullmatch(_ALIASES.get(target, target)):
+        reason = "noun_phrase"
+    else:
+        reason = "goal_target_mismatch"
+    return {"reason": reason, "forbidden_words": reserved}
+
+
+_LOGIC = frozenset(
+    "not no never except exclude excluding unless neither nor without only any none all some either both "
+    "and or if else before after until since above below required optional forbidden may must shall should "
+    "can cannot deny allow true false permission access authorization verify unknown unresolved unspecified".split()
+)
+
+
+def repairable_pair(goal: str, relation: str) -> bool:
+    """Only let FA recode an internally consistent pair, never resolve a scope dispute."""
+    verb, _, attr = _label(goal).partition(" ")
+    subject, _, target = _label(relation).partition(" to ")
+    words = (subject + " " + target).split()
+    return bool(
+        subject
+        and target
+        and verb in _READ
+        and attr in {target, subject + " " + target}
+        and "to" not in words
+        and not _LOGIC.intersection(words)
+        and _UNSAFE.intersection(words)
+        and _SUBJECT.fullmatch(subject)
+        and _PHRASE.fullmatch(target)
+    )

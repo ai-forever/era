@@ -48,4 +48,6 @@ with StandaloneSession(sys.argv[1]) as owner:
     owner.close()
 ```
 
-The SDK requests publication by default. A request can depend on the learning policy, outcome and borrow. Model-backed admission may incur provider charges. Read `report_recorded` for the worker report, `publication_requested` for the request, and the decision and `reason` for holds and rejections. `candidates` gives individual outcomes, including the minority channel, a skipped duplicate and panel rejection. Only `accepted_versions` lists newly admitted revisions.
+In Bastion the SDK requests publication by default. A request can depend on the learning policy, outcome and borrow. Model-backed admission may incur provider charges. Read `report_recorded` for the worker report, `publication_requested` for the request, and the decision and `reason` for holds and rejections. `candidates` gives individual outcomes, including skipped duplicates and panel rejections. Only `accepted_versions` lists newly admitted revisions.
+
+A related change needs at least two of the three judges’ votes. Independent new material can enter directly. In Solo the FA decides alone. In Anarchy it classifies each valid contribution. Check network `admitted` entries for accepted versions and `advisories` for subsequent Solo or Anarchy reads. [Answer FA questions](network.en.md)

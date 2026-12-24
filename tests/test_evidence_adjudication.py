@@ -4,6 +4,7 @@ from copy import deepcopy
 import json
 import pytest
 
+from era.core.decision_policy import decision_mode
 from era.experience import experience_intake as intake, fact_intake, fact_dialogue, novelty
 from era.models import llm
 from tests import test_interview_constraints as fixtures
@@ -69,7 +70,13 @@ def test_disputed_or_unsubstantiated_needs_an_answer(interview, reason):
     assert r["state"] == "clarification_required" and r["fact_checks"][0]["needs_evidence"] and r["questions"][0]["field"] == "check"
 
 
-def test_related_panel_question_via_fa_and_reassessment(interview, monkeypatch):
+@pytest.fixture(params=["soft", "bastion"], ids=["legacy-soft", "bastion"])
+def reassessment_mode(request):
+    with decision_mode(request.param):
+        yield request.param
+
+
+def test_related_panel_question_via_fa_and_reassessment(interview, monkeypatch, reassessment_mode):
     task, args, _, _ = _make(interview)
     args["prior_facts"] = {"0": [_OTHER]}
     calls = []
@@ -85,6 +92,23 @@ def test_related_panel_question_via_fa_and_reassessment(interview, monkeypatch):
             if "strict" in system.splitlines()[1] and not data["history"]:
                 return dict(issues=[dict(field="when", issue="Distinguish opening night from production.")])
             return dict(issues=[])
+        if schema == "era_strict_decision_v1":
+            assert reassessment_mode == "bastion" and role == "fa"
+            assert data["previous"] == [prior] and data["fact_context"][0]["memory"] == [_OTHER]
+            assert data["positive_experience"]["items"][0]["when"] == "Opening night at the venue"
+            return dict(
+                decisions=[
+                    dict(
+                        item=0,
+                        decision="accept",
+                        reason="attributed",
+                        quote=_CLAIM,
+                        relation="complements",
+                        compared=[0],
+                        basis="The announcement names the premiere location. The other statement concerns filming.",
+                    )
+                ]
+            )
         assert schema == "era_fact_followup_v1" and role == "fa"
         return dict(when="Does the announcement refer to opening night?")
 
@@ -98,20 +122,55 @@ def test_related_panel_question_via_fa_and_reassessment(interview, monkeypatch):
     args["positive_experience"]["items"][0]["when"] = "Opening night at the venue"
     revised = intake.review(task, **args, previous=[prior])
     assert revised["state"] == "ready" and not revised["questions"]
-    assert [role for role, _ in calls[5:]] == ["fa", "judge", "judge", "judge"]
-    assert revised["fact_checks"][0]["panel_issues"] == []
+    (check,) = revised["fact_checks"]
+    if reassessment_mode == "soft":
+        assert [role for role, _ in calls[5:]] == ["fa", "judge", "judge", "judge"]
+        assert check["panel_issues"] == []
+    else:
+        # The panel raised its objection before the reply. The FA now makes
+        # one final intake decision, retaining the comparison with the prior fact.
+        assert calls[5:] == [("fa", "era_strict_decision_v1")]
+        assert revised["final_decisions"] == [dict(item=0, decision="accept", reason="attributed")]
+        assert check["relation"] == "complements" and check["compared"] == [_OTHER["pin"]]
+        assert check["disposition"] == "attributed" and check["confidence"] == "probable"
+        assert not check["needs_evidence"] and not revised.get("unresolved")
 
 
-def test_stop_after_reworded_claim_without_new_evidence(interview):
-    task, args, replies, _ = _make(interview)
+def test_stop_after_reworded_claim_without_new_evidence(interview, reassessment_mode):
+    task, args, replies, calls = _make(interview)
     replies.append(_answer(assessment="restated", question="Which observation backs this statement?"))
     first = intake.review(task, **args)
     previous = dict(first, previous_experience=deepcopy(args["positive_experience"]))
     args["positive_experience"]["items"][0]["check"] = "I only have two accounts repeating this."
-    replies.append(_answer(assessment="restated", question="Can you provide the original observation?"))
+    if reassessment_mode == "soft":
+        replies.append(_answer(assessment="restated", question="Can you provide the original observation?"))
+    else:
+        replies.append(
+            dict(
+                decisions=[
+                    dict(
+                        item=0,
+                        decision="reject",
+                        reason="unsupported",
+                        quote="",
+                        relation="none",
+                        compared=[],
+                        basis="The revised check only repeats the claim and adds no independent observation.",
+                    )
+                ]
+            )
+        )
     second = intake.review(task, **args, previous=[previous])
-    assert second["state"] == "clarification_required" and not second["questions"]
-    assert second["unresolved"][0]["field"] == "check"
+    assert not second["questions"] and len(calls) == 2 and not replies
+    assert calls[-1]["previous"] == [previous] and calls[-1]["journal"] == _CLAIM
+    if reassessment_mode == "soft":
+        assert second["state"] == "clarification_required" and second["unresolved"][0]["field"] == "check"
+    else:
+        assert second["state"] == "rejected" and not second.get("unresolved")
+        assert second["final_decisions"] == [dict(item=0, decision="reject", reason="unsupported")]
+        (check,) = second["fact_checks"]
+        assert check["disposition"] == check["confidence"] == "rejected" and not check["needs_evidence"]
+        assert check["verified_origins"] == 0 and not check["compared"]
 
 
 def test_conflict_without_a_model_question_is_routed_to_fa(interview, monkeypatch):

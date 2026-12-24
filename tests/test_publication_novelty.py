@@ -129,6 +129,47 @@ def test_concurrent_insert_between_plan_and_commit(profile, monkeypatch):
     assert not panel_discrepancies(db.connect().execute)
 
 
+@lab.pytestmark
+def test_persistent_corpus_change_stops_after_three_atomic_attempts(profile, monkeypatch):
+    """Even a conflict after crediting the author must roll back the whole publication."""
+    from era.experience import judges, operations, weights
+    from era.foundation import config
+    from era.hosts.autonomy_backend import PublicationInterrupted
+
+    create, _, _ = profile
+    owner = create()
+    scope, _ = _open(owner, "unstable")
+    apply_group = judges.apply_publication_group
+    attempts = []
+
+    def conflict_after_credit(aids):
+        if len(attempts) >= 3:
+            pytest.fail("A fourth publication attempt would restart the unstable corpus loop")
+        (credit,) = apply_group(aids)
+        assert credit["delta"] > 0 and weights.rep_get(credit["author_id"], credit["topic"]) > 0
+        attempts.append(credit)
+        raise novelty.CorpusChanged
+
+    monkeypatch.setattr(judges, "apply_publication_group", conflict_after_credit)
+    with pytest.raises(PublicationInterrupted) as interrupted:
+        owner.dispatch("client", lab._report(scope, n=1))
+    assert len(attempts) == 3 and attempts[0] == attempts[1] == attempts[2]
+    assert not interrupted.value.automatic_retry
+    oid = interrupted.value.operation_id
+    receipt = operations.inspect(oid)
+    assert receipt["state"] == "failed" and receipt["error"]["error_type"] == novelty.CorpusChanged.__name__
+    assert not operations.data(oid).get("publication_settled")
+
+    # A resumable typed draft survives. No published version, admission event or reward does.
+    credit = attempts[0]
+    (aid,) = credit["artifact_ids"]
+    (draft,) = db.connect().execute("SELECT id,status FROM artifacts").fetchall()
+    assert draft["id"] == aid and draft["status"] == config.ST_NEW
+    assert weights.rep_get(credit["author_id"], credit["topic"]) == 0
+    assert not db.connect().execute("SELECT 1 FROM events WHERE kind IN ('опыт.новый','панель.репутация_отчёта')").fetchone()
+    assert not owner.db.execute("SELECT 1 FROM network_publications WHERE receipt IS NOT NULL").fetchone()
+
+
 @pytest.mark.parametrize(
     ("change", "expected"),
     [

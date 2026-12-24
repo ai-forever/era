@@ -9,7 +9,10 @@ close() also deactivates the session. Neither method destroys stored history.
 
 from __future__ import annotations
 
+from ..core.decision_policy import MemoryMode
+from typing import Callable, cast
 from ..foundation import operation_metrics
+from ..core.decision_policy import decision_mode, memory_mode
 
 from contextlib import contextmanager, nullcontext
 from collections.abc import Iterator
@@ -26,10 +29,12 @@ import uuid
 from .autonomy import AutonomyService, CoreBackend, cleaned, digest, provision_host_key
 from ..models.model_configuration import normalize_model_configuration
 from .session_contracts import MAX_TASK_SECONDS
+from . import direct_local
 from ..foundation.runtime_io import external_path, lock_file, unlock_file, write_json
 from typing import NotRequired, Self, TypedDict, TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from .direct_memory import DirectMemory
     from ..models.model_role_transport import ModelRoleTransport
 from .report_receipts import PendingReport, PublicationReceipt
 from .owner_lifecycle import ExpiredDelivery as ExpiredDelivery, lease_active, reconcile_publication, release_neutral
@@ -157,6 +162,8 @@ class StandaloneSession:
             raise ValueError("invalid_recall_advice")
         if any(type(config.get(k, False)) is not bool for k in ("collect_experience", "unbounded_lessons")):
             raise ValueError("invalid_experience_settings")
+        self.memory_mode = self._configured_mode(config)
+        self.direct = None
         self.config = config
         self._operation: dict | None = None
         recovery_limit = config.get("max_encoding_recoveries", 1)
@@ -226,6 +233,24 @@ class StandaloneSession:
                     self._cancelled_tasks.update(
                         (row[0], row[1]) for row in self.service.db.execute("SELECT session_id,task_key FROM standalone_task_interrupts")
                     )
+                # Pending model profiles cannot select an older policy on reconnect.
+                active_path = self.root / "owner-session.json"
+                if path != active_path:
+                    active = json.loads(active_path.read_text("utf-8-sig"))
+                    if self.memory_mode != self._configured_mode(active):
+                        raise ValueError("standalone_memory_mode_requires_owner_switch")
+                # The canonical file can also have been edited between processes.
+                # A task must finish under the policy in which it was opened.
+                with self.service.journal.transaction():
+                    recorded = self.service.db.execute("SELECT value FROM journal_meta WHERE key='owner_memory_mode'").fetchone()
+                    if recorded and recorded[0] != self.memory_mode:
+                        self._require_idle_journal()
+                    if not recorded or recorded[0] != self.memory_mode:
+                        self._record_memory_mode(self.memory_mode)
+                from . import shared_graph
+
+                shared_graph.install(self)
+                self.direct = self._memory_backend(self.memory_mode)
                 binding = self.root / "session-binding.json"
                 self.binding = json.loads(binding.read_text("utf-8")) if binding.exists() else None
                 if self.binding:
@@ -262,6 +287,8 @@ class StandaloneSession:
             if self.binding is not None and self.binding["session_id"] != session_id:
                 if self.service.db.execute("SELECT 1 FROM blocking_stages LIMIT 1").fetchone():
                     raise RuntimeError("standalone_new_session_requires_resolved_operations")
+                if self.direct and direct_local.active_tasks(self, self.binding["session_id"]):
+                    raise RuntimeError("finish_or_interrupt_active_session_before_switch")
                 if self.service.db.execute(
                     "SELECT 1 FROM tasks WHERE session_id=? AND state IN ('running','recovery_required') LIMIT 1",
                     (self.binding["session_id"],),
@@ -309,8 +336,13 @@ class StandaloneSession:
         if not isinstance(backend, _BoundCore) or backend.owner is not self:
             raise RuntimeError("experience_owner_required")
         session = self.service.session_binding(self._sid(), active=True)
-        with backend._model_scope(oid), backend.caller(session):
-            yield session
+        with backend._model_scope(oid) as transport, backend.caller(session):
+            try:
+                yield session
+            finally:
+                if direct_local.local(self) and self._operation and transport.records:
+                    sid, key = self._sid(), self._operation["task_key"]
+                    self.service._event("local-model:" + digest([sid, key, oid]), sid, key, "fa_dispatch", {"operation": oid})
 
     @contextmanager
     def _work(self, task_key: str) -> Iterator[str]:
@@ -330,6 +362,7 @@ class StandaloneSession:
                 from ..core import worker_report
 
                 with (
+                    decision_mode(self.memory_mode),
                     operation_metrics.operation_scope(digest([sid, task_key])),
                     worker_report.unbounded() if self.config.get("unbounded_lessons") else nullcontext(),
                 ):
@@ -356,6 +389,8 @@ class StandaloneSession:
         if not isinstance(text, str) or not text.strip():
             raise ValueError("empty_task")
         args = {"text": text, "done_criteria": done_criteria, "environment": environment, "class_hint": class_hint}
+        if self.direct:
+            args["memory_mode"] = self.memory_mode
         request_hash = digest(cleaned(args))
         with self._lock, self.service.journal.transaction():
             previous = self.service.db.execute(
@@ -371,6 +406,13 @@ class StandaloneSession:
                 "INSERT OR IGNORE INTO standalone_task_limits(session_id,task_key,deadline,request_hash,query_hash) VALUES(?,?,?,?,NULL)",
                 (sid, task_key, deadline, request_hash),
             )
+            if self.direct:
+                enabled = self.config.get("collect_experience", True) if collect_experience is None else collect_experience
+                if direct_local.local(self):
+                    self.service.session_binding(sid, active=True)
+                    if self.binding and self.binding["client"] == "codex-desktop-skill":
+                        enabled = False
+                return self.direct.start(task_key, text, class_hint, bool(enabled))
             if previous is None:
                 self.service._event(
                     "opening:" + digest([self.service.namespace, sid, task_key]),
@@ -466,6 +508,9 @@ class StandaloneSession:
 
     def query(self, task_key: str, *, budget: int = 6000, query: str | None = None) -> dict[str, object]:
         """Retrieve the task's initial slice. Replays must preserve the query and budget."""
+        if self.direct:
+            with self._work(task_key):
+                return self.direct.query(task_key, budget, query)
         with self._work(task_key) as sid:
             current = self.service.session_task(sid, task_key)
             if current["state"] not in {"running", "recovery_required"}:
@@ -486,11 +531,37 @@ class StandaloneSession:
                     raise ValueError("standalone_initial_slice_identity_changed")
                 self.service.db.execute("UPDATE standalone_task_limits SET query_hash=? WHERE session_id=? AND task_key=?", (request_hash, sid, task_key))
             with operation_metrics.stage("owner_query", retries=int(row[0] is not None)):
-                selected = self.service.get_slice(sid, task_key, budget=budget, query=query)
-            with operation_metrics.stage("owner_delivery") as metrics:
-                delivery = self._deliver(task_key, selected)
-                metrics["rows"] = len(delivery.get("artifacts") or ())
-                return delivery
+                from . import read_dialogue
+
+                return read_dialogue.start(self, sid, task_key, budget, query)
+
+    def answer_clarification(
+        self,
+        task_key: str,
+        *,
+        clarification_id: str,
+        answer: str | None = None,
+        answer_kind: str | None = None,
+    ) -> dict:
+        """Continue the same read. Explicit unknown asks FA to decide on existing evidence."""
+        with self._work(task_key) as sid:
+            if self.direct:
+                return self.direct.answer_clarification(task_key, clarification_id, answer, answer_kind)
+            from . import read_dialogue
+
+            return read_dialogue.resume(self, sid, task_key, clarification_id, answer, answer_kind)
+
+    def review_source(self, artifact: str, version: int) -> dict:
+        """Read a candidate as owner, for submission through ordinary Bastion intake."""
+        from .shared_graph import review_source
+
+        return review_source(self, artifact, version)
+
+    def reconsider_beacon(self, artifact: str, version: int, *, submit: Callable[..., dict], opened: dict, operation: str, journal: str, result: str) -> dict:
+        """Owner-only bridge to ordinary, authenticated Bastion publication."""
+        from .shared_graph import reconsider
+
+        return reconsider(self, artifact, version, submit=submit, opened=opened, operation=operation, journal=journal, result=result)
 
     def preview_batch(self, task_key: str, *, contracts: dict[str, dict]) -> dict:
         """Owner-only shadow analysis of an existing query. Never delivers a card or changes the live borrow."""
@@ -505,9 +576,13 @@ class StandaloneSession:
     def retry_encoding(self, task_key: str, *, recovery_id: str) -> dict[str, object]:
         """Explicitly recover an unavailable encoding within the original task deadline."""
         with self._work(task_key) as sid:
+            if direct_local.local(self):
+                raise ValueError("encoding_recovery_not_available_in_fa_mode")
             if self.service is None:
                 raise RuntimeError("standalone_session_not_started")
-            return self._deliver(task_key, self.service.retry_encoding(sid, task_key, recovery_id, limit=self.config.get("max_encoding_recoveries", 1)))
+            from . import read_dialogue
+
+            return read_dialogue.retry(self, sid, task_key, recovery_id)
 
     def follow_up(self, task_key: str, *, observation_event_id: str, query: str, signed: dict | None = None) -> dict[str, object]:
         """Retrieve further material for a recorded observation on the active task."""
@@ -525,12 +600,17 @@ class StandaloneSession:
                     raise ValueError("standalone_host_event_identity_mismatch")
                 if not isinstance(query, str) or not query.strip():
                     raise ValueError("follow_up_query_required")
-                self.service.accept_host_event(signed)
+                if not direct_local.local(self):
+                    self.service.accept_host_event(signed)
+            if direct_local.local(self):
+                return direct_local.follow_up(self, sid, task_key, observation_event_id, query, signed)
             return self._deliver(task_key, self.service.follow_up(sid, task_key, observation_event_id=observation_event_id, query=query))
 
     def clarify_address(self, task_key: str, *, clarification_id: str, choice_id: str) -> dict[str, object]:
         """Resolve a pending address clarification using one of its original choices."""
         with self._work(task_key) as sid:
+            if direct_local.local(self):
+                raise ValueError("address_clarification_not_available_in_fa_mode")
             return self._deliver(task_key, self.service.clarify_address(sid, task_key, clarification_id=clarification_id, choice_id=choice_id))
 
     def submit_report(
@@ -543,6 +623,7 @@ class StandaloneSession:
         experience_candidates: list[str] | None = None,
         positive_experience: dict | None = None,
         clarification_id: str | None = None,
+        clarification_answer: str | None = None,
         application_reports: list[dict[str, object]] | None = None,
         event_id: str | None = None,
         publish: bool | None = None,
@@ -552,11 +633,39 @@ class StandaloneSession:
 
         if publish is not None and type(publish) is not bool:
             raise ValueError("publication_choice_must_be_boolean")
+        if self.direct:
+            with self._work(task_key) as sid:
+                payload: dict = dict(outcome=outcome, journal=journal, result=result, application_reports=application_reports)
+                if publish is not False:
+                    payload.update(experience_candidates=experience_candidates, positive_experience=positive_experience)
+                if self.memory_mode == "solo":
+                    if clarification_id is not None:
+                        payload["clarification_id"] = clarification_id
+                    if clarification_answer is not None:
+                        payload["clarification_answer"] = clarification_answer
+                if direct_local.local(self):
+                    return cast(SubmittedReport | PendingReport, direct_local.report(self, sid, task_key, event_id, payload, publish))
+                op = digest([sid, task_key, event_id or "report"])
+                receipt = self.direct.report(task_key, op, payload)
+                if receipt.get("state") != "completed":
+                    return cast(PendingReport, receipt)
+                return dict(
+                    state="completed",
+                    task_result={"outcome": outcome, "result": result},
+                    publication=receipt,
+                    publication_receipt=cast(PublicationReceipt, receipt),
+                )
+
         with self._work(task_key) as sid:
             event_id = event_id or "standalone-result:" + digest([sid, task_key])
             saved = self.service.session_task(sid, task_key)
             from .experience_dialogue import assess
 
+            if clarification_answer is not None:
+                from ..core.decision_policy import neutral_answer
+
+                if not clarification_id or not positive_experience or not neutral_answer(clarification_answer):
+                    raise ValueError("invalid_clarification_answer")
             experience_candidates, pending = assess(
                 self,
                 task_key,
@@ -568,6 +677,7 @@ class StandaloneSession:
                 positive_experience=positive_experience,
                 experience_candidates=experience_candidates,
                 clarification_id=clarification_id,
+                no_additional_input=clarification_answer is not None,
             )
             if pending is not None:
                 return pending
@@ -634,6 +744,8 @@ class StandaloneSession:
 
     def complete_without_learning(self, task_key: str, reason: str) -> dict:
         """Close a recorded task without grading its worker or permitting a future publication."""
+        if self.direct:
+            return self.direct.close(task_key)
         sid = self._sid()
         with self._lock, self.service.journal.transaction():
             task = self.service.session_task(sid, task_key)
@@ -700,6 +812,10 @@ class StandaloneSession:
             if not isinstance(body, dict) or body.get("session_id") != sid:
                 raise ValueError("standalone_host_event_session_mismatch")
             observation = body.get("observation")
+            if direct_local.local(self):
+                key = _label(body.get("task_key"), "task_key")
+                with self._work(key):
+                    return direct_local.observation(self, sid, key, signed)
             if isinstance(observation, dict) and observation.get("event") in {"observation_source", "tool_result", "host_steps_v1"}:
                 with self._work(_label(body.get("task_key"), "task_key")):
                     return self.service.accept_host_event(signed)
@@ -721,7 +837,14 @@ class StandaloneSession:
                         task_key=key,
                         automatic_retry=False,
                     )
-            return {**state, "publication_mode": "adapter_selects", "publication_requested_by_default": True}
+            if direct_local.local(self):
+                state["tasks"].extend(direct_local.active_tasks(self, sid, include_expired=True))
+            elif self.direct:
+                rows = self.service.db.execute(
+                    "SELECT task_key,state FROM fa_tasks WHERE sid=? AND lane=? AND state='running'", (sid, self.direct.lane)
+                ).fetchall()
+                state["tasks"].extend(dict(task_key=k, state=s) for k, s in rows)
+            return {**state, "memory_mode": self.memory_mode, "publication_mode": "adapter_selects", "publication_requested_by_default": True}
 
     def model_call_summary(self, task_key: str) -> dict[str, object]:
         """Successful Era calls for this task, excluding the external worker."""
@@ -729,10 +852,13 @@ class StandaloneSession:
 
         with self._lock:
             sid = self._sid()
-            task = self.service.session_task(sid, task_key)
-            task_scope = digest([self.config["namespace"], sid, task_key])
-            operations = ("autonomy-begin:" + task_scope, "autonomy-address:" + task["task_id"], "autonomy-publish:" + task_scope)
-            rows = db.standalone_session_records().completed_model_dispatches(*operations)
+            if direct_local.local(self):
+                rows = list(direct_local.dispatch_records(self, sid, task_key, db.standalone_session_records()))
+            else:
+                task = self.service.session_task(sid, task_key)
+                task_scope = digest([self.config["namespace"], sid, task_key])
+                operations = ("autonomy-begin:" + task_scope, "autonomy-address:" + task["task_id"], "autonomy-publish:" + task_scope)
+                rows = db.standalone_session_records().completed_model_dispatches(*operations)
         calls = []
         keys = ("backend", "provider", "model")
         for row in rows:
@@ -766,6 +892,11 @@ class StandaloneSession:
             self._cancelled_tasks.add(signal)
         with self._lock:
             try:
+                if direct_local.local(self):
+                    with self.service.journal.transaction():
+                        result = direct_local.interrupt(self, sid, task_key, reason)
+                    self._cancelled_tasks.add(signal)
+                    return result
                 with self.service.journal.transaction():
                     task = self.service.session_task(sid, task_key)
                     if task.get("publication") or task["state"] == "published":
@@ -794,10 +925,64 @@ class StandaloneSession:
                 raise RuntimeError("publication_hold_requires_idle_owner")
             return isolate(self.service, self._sid(), _label(task_key, "task_key"), owner_key_file=owner_key_file)
 
+    @staticmethod
+    def _configured_mode(config: dict) -> MemoryMode:
+        # Only old profiles without this field use the Bastion default. Null
+        # must not silently inherit a caller's context variable.
+        mode = config.get("memory_mode", "bastion")
+        if not isinstance(mode, str):
+            raise ValueError("invalid_memory_mode")
+        return memory_mode(mode)
+
+    def _record_memory_mode(self, mode: str) -> None:
+        self.service.db.execute(
+            "INSERT INTO journal_meta(key,value) VALUES('owner_memory_mode',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (mode,),
+        )
+
+    def _require_idle_journal(self) -> None:
+        from .terminal_profile import assert_journal_idle
+
+        try:
+            assert_journal_idle(host_journals.ConfigurationJournal(self.service.db))
+        except ValueError as exc:
+            if str(exc) == "model_change_requires_closed_tasks":
+                raise RuntimeError("standalone_reconfiguration_requires_finished_tasks") from exc
+            raise RuntimeError("standalone_reconfiguration_requires_resolved_operations") from exc
+
+    def _memory_backend(self, mode: MemoryMode) -> DirectMemory | None:
+        """Use the same selected core and host journal on startup and on switch."""
+        if mode == "bastion":
+            return None
+        from ..storage import database as db
+        from .direct_memory import DirectMemory
+
+        with _CORE_LOCK, decision_mode(mode):
+            _select(self.root / "learning")
+            db.ensure_ready()
+            return DirectMemory(self, mode)
+
+    def switch_memory_mode(self, mode: str) -> dict[str, object]:
+        """Change only the durable owner policy, without creating a new installation."""
+        selected = self._configured_mode({"memory_mode": mode})
+        if self._operation is not None:
+            raise RuntimeError("standalone_reconfiguration_requires_idle_owner")
+        with self._lock:
+            return self._install_configuration({**self.config, "memory_mode": selected})
+
     def reconfigure(self, config_path: str | Path) -> dict[str, object]:
         """Owner-only mode/model change between tasks; memory and history stay bound."""
         path = external_path(config_path)
         candidate = json.loads(path.read_text("utf-8-sig"))
+        if path.parent != self.root or not isinstance(candidate, dict):
+            raise ValueError("standalone_reconfiguration_identity_mismatch")
+        if self._operation is not None:
+            raise RuntimeError("standalone_reconfiguration_requires_idle_owner")
+        with self._lock:
+            return self._install_configuration(candidate)
+
+    def _install_configuration(self, candidate: dict) -> dict[str, object]:
+        """The caller holds the session lock until both file and runtime agree."""
         immutable = (
             "schema",
             "data_root",
@@ -812,33 +997,58 @@ class StandaloneSession:
             "collect_experience",
             "unbounded_lessons",
             "max_encoding_recoveries",
+            "task_text_facts",
+            "task_fact_policy",
+            "batch_fact_policy",
         )
-        if path.parent != self.root or any(candidate.get(key) != self.config.get(key) for key in immutable):
+        if any(candidate.get(key) != self.config.get(key) for key in immutable):
             raise ValueError("standalone_reconfiguration_identity_mismatch")
+        previous = self.memory_mode
+        selected = self._configured_mode(candidate) if "memory_mode" in candidate else previous
+        candidate = {**candidate, "memory_mode": selected}
         models = normalize_model_configuration(candidate["model_configuration"])
         if "worker" not in models["role_models"]:
             raise ValueError("standalone_worker_model_required")
-        with self._lock:
-            if self._disposed or self._operation is not None:
-                raise RuntimeError("standalone_reconfiguration_requires_idle_owner")
-            if self.service.db.execute("SELECT 1 FROM blocking_stages LIMIT 1").fetchone():
-                raise RuntimeError("standalone_reconfiguration_requires_resolved_operations")
-            if self.binding and any(task["state"] in {"running", "recovery_required"} for task in self.service.status(self._sid())["tasks"]):
-                raise RuntimeError("standalone_reconfiguration_requires_finished_tasks")
-            # Preserve an explicit immutable configuration record before making it current.
+        if self._disposed or self._cancel.is_set() or self._operation is not None:
+            raise RuntimeError("standalone_reconfiguration_requires_idle_owner")
+        with self.service.lock:
+            self.service.journal.ensure_owner_connection()
+            self._require_idle_journal()
+            # Construct the new adapter before the atomic file replacement.
+            # A failed constructor or write leaves the previous runtime live.
+            adapter = self.direct if previous == selected else self._memory_backend(selected)
             configs = self.root / "configurations"
             configs.mkdir(exist_ok=True)
-            write_json(configs / (digest(candidate) + ".json"), candidate)
-            write_json(self.root / "owner-session.json", candidate)
+            for record in (self.config, candidate):
+                saved = configs / (digest(record) + ".json")
+                if not saved.exists():
+                    write_json(saved, record)
+            active = self.root / "owner-session.json"
+            with self.service.journal.transaction():
+                if previous != selected:
+                    self._record_memory_mode(selected)
+                write_json(active, candidate)
             self.models = models
             self.config = candidate
-            return {"status": "reconfigured", "model_backend": models["model_backend"], "role_models": models["role_models"]}
+            self.direct = adapter
+            self.memory_mode = selected
+            return {
+                "status": "reconfigured",
+                "config": str(active),
+                "memory_mode": selected,
+                "previous_memory_mode": previous,
+                "model_backend": models["model_backend"],
+                "role_models": deepcopy(models["role_models"]),
+            }
 
     def close(self) -> dict[str, object]:
         """Deactivate the session, cancel pending work and release local ownership."""
         self._cancel.set()
         with self._lock:
             try:
+                if direct_local.local(self):
+                    for row in direct_local.active_tasks(self, self._sid(), include_expired=True):
+                        self.interrupt_task(row["task_key"], "host_closed")
                 return self.service.off(self._sid())
             finally:
                 self.dispose()

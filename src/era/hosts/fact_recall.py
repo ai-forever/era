@@ -7,12 +7,12 @@ from .recall_advice import _RecallOwner
 import json
 from typing import NoReturn, Protocol
 
-from ..core import fact_binding, fact_lookup, evidence_policy, decision_policy, read_paraphrase
+from ..core import fact_binding, fact_lookup, fact_scope, evidence_policy, decision_policy, read_paraphrase
 from ..core.fact_vocabulary import directed_fact
 from ..core.read_policy import current_policy, simple_question, single_read, single_eligible
 from ..experience import fact_trust, weights
 from ..models import llm
-from . import fact_origins, fact_review, fact_sources
+from . import fact_origins, fact_review, fact_shared_review, fact_sources
 from .autonomy import cleaned, digest
 from .network_errors import RequestError
 
@@ -118,7 +118,13 @@ def _decide(network: _FactOwner, key: str, task: dict, eid: str, record: dict, c
     semantic = read_paraphrase.is_semantic(situation)
     if semantic and not decision_policy.is_strict():
         return "needs_evidence"
-    if decision_policy.is_strict() and (semantic or state == "empty" and "other_relation" in reasons.values() or field == "intent"):
+    shared = state in {"restricted", "empty"} and fact_shared_review.nominate(cards, task, record)
+    if shared:
+        # Keep the lexical objection on the owner's ledger. A nomination still
+        # passes the normal trust, evidence, budget and post-review pin checks.
+        record["nomination"] = dict(route="shared-observation-v1", initial=state, reasons=reasons)
+        state, chosen, reasons = "selected", cards, {}
+    elif decision_policy.is_strict() and (semantic or state == "empty" and "other_relation" in reasons.values() or field == "intent"):
         if not single_read(situation) and single_eligible(text, situation):
             state, chosen, reasons = fact_lookup.select(cards, situation, text, field=field, answer=answer, review_only=True)
         elif semantic:
@@ -141,13 +147,30 @@ def _decide(network: _FactOwner, key: str, task: dict, eid: str, record: dict, c
         return "insufficient_context" if field and state == "empty" else state
     verdict = fact_trust.resolve(chosen, native_reputation=weights.fact_signals(chosen), owner_evidence=fact_origins.checked(chosen))
     record["evidence"] = verdict["diagnostics"]
+    record["evidence_intent"] = evidence_policy.request_intent(text)
     if verdict["ids"] and not evidence_policy.permits_for_request(verdict["state"], verdict["diagnostics"], text):
-        return "needs_evidence"
+        if not evidence_policy.permits(verdict["state"], verdict["diagnostics"]):
+            return "needs_evidence"
+        if not evidence_policy.can_clarify(text):
+            return "needs_evidence"
+        if not field and not single_read(situation):
+            record["prompt"] = dict(
+                clarification_id=eid,
+                field="evidence_intent",
+                answer_format="phrase",
+                may_decline=True,
+                question="Do you want the attributed account (reported) or independent confirmation (confirmed)?",
+            )
+            return "clarify"
+        if field != "evidence_intent" or fact_binding.norm(answer) not in {"reported", "сообщение источника"}:
+            return "needs_evidence"
+        record["evidence_intent"] = "attributed"
     if not verdict["ids"]:
         # A tie in the same scope or an ambiguous property is not a malformed quote.
         return "needs_evidence"
     risky = (
-        bool(field)
+        shared
+        or bool(field)
         or not simple_question(task["envelope"]["text"])
         or len(chosen) > 1
         or any(c["has_requirements"] or not c["literal"] or c["claim"]["polarity"] != "positive" for c in chosen)
@@ -158,7 +181,10 @@ def _decide(network: _FactOwner, key: str, task: dict, eid: str, record: dict, c
         winning_ids = set(verdict["ids"])
         selected = [c for c in chosen if c["id"] in winning_ids]
         alternatives = [c for c in chosen if c["id"] not in winning_ids]
-        review = fact_review.check(network, key, task, "fact-review:" + digest(eid), selected, field, answer, alternatives=alternatives)
+        if shared:
+            review = fact_shared_review.check(network, key, task, "shared-review:" + digest(eid), selected[0])
+        else:
+            review = fact_review.check(network, key, task, "fact-review:" + digest(eid), selected, field, answer, alternatives=alternatives)
         record["review"] = review
         if review["decision"] == "clarify" and not field:
             prompt = fact_review.intent(network, key, task, eid, chosen)
@@ -167,11 +193,16 @@ def _decide(network: _FactOwner, key: str, task: dict, eid: str, record: dict, c
                 return "clarify"
         if review["decision"] != "supported":
             return "needs_evidence"
-    if any(
-        c["claim"]["polarity"] != "positive" or fact_binding.explicit_denial(c["quote"]) or fact_binding.explicit_denial(c["claim"]["statement"])
-        for c in chosen
-    ):
-        return "needs_evidence"
+    for card in chosen:
+        assertion = card["claim"]
+        # The owner already checked the complete source at receipt collection.
+        # Direct, unpinned callers still get the local check on the supplied quote.
+        if not card.get("source_check") and not fact_scope.assess(assertion["statement"], card["quote"], card["quote"], claim=assertion).allowed:
+            return "needs_evidence"
+        if assertion["polarity"] != "positive" or fact_binding.explicit_denial(assertion["statement"]):
+            # Real objections in this resolved subject, property and period remain
+            # material even when an alternative has lower evidential weight.
+            return "needs_evidence"
     winner = next(c for c in chosen if c["id"] == verdict["ids"][0])
     item = fact_lookup.advisory(winner, verdict["state"])
     if (len(json.dumps(item, ensure_ascii=False).encode()) + 3) // 4 + 16 > record["budget"]:

@@ -102,8 +102,13 @@ def load_model_settings(config_path: str | Path) -> dict:
         root = external_path(value["data_root"])
         if path.parent != root:
             raise ValueError("standalone_root_binding_mismatch")
+        from ..core.decision_policy import memory_mode
+
+        mode = value.get("memory_mode", "bastion")
+        if not isinstance(mode, str):
+            raise ValueError("invalid_memory_mode")
         settings = normalize_model_configuration(value["model_configuration"])
-        return {**value, **settings, "runtime_python": sys.executable}
+        return {**value, **settings, "memory_mode": memory_mode(mode), "runtime_python": sys.executable}
     return load_config(path)
 
 

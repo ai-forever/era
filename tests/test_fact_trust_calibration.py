@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from era.core import fact_binding
+from era.core.decision_policy import decision_mode
 from era.experience import beacon, fact_panel, fact_trust, judges, novelty, settings, weights
 from era.foundation import config
 from era.foundation.runtime_io import digest
@@ -147,9 +148,17 @@ def test_only_live_scoped_immutable_bindings():
         _card("B", subject="Sol"),
         row,
     ):
-        result = fact_trust.resolve([row, other])
-        assert result["state"] == "unknown" and result["ids"] == []
-    assert fact_trust.resolve([])["state"] == "unknown"
+        with decision_mode("soft"):
+            result = fact_trust.resolve([row, other])
+            assert result["state"] == "unknown" and result["ids"] == []
+        with decision_mode("bastion"):
+            blocked = fact_trust.resolve([row, other])
+            assert blocked["state"] == "rejected" and blocked["decision"] == "no" and blocked["ids"] == []
+            assert blocked["diagnostics"] == result["diagnostics"]
+    with decision_mode("soft"):
+        assert fact_trust.resolve([])["state"] == "unknown"
+    with decision_mode("bastion"):
+        assert fact_trust.resolve([]) == dict(state="rejected", decision="no", ids=[], diagnostics={"reason": "no_records"})
 
 
 def test_lexical_variants_of_one_directed_fact_still_meet_in_review():
@@ -227,8 +236,15 @@ def test_role_evidence_and_events_have_no_incumbency_bonus(monkeypatch):
     events = []
     monkeypatch.setattr(db, "log", lambda *args: events.append(args))
     for status, expected in ((config.ST_VERIFIED, "conflict"), (config.ST_MINORITY, "conflict"), (config.ST_REJECTED, "unknown")):
-        fact_panel.record(first, status, [other])
-        assert events[-1][2]["state"] == expected and events[-1][2]["panel_called"]
+        with decision_mode("soft"):
+            fact_panel.record(first, status, [other])
+            assert events[-1][2]["state"] == expected and events[-1][2]["panel_called"]
+        with decision_mode("bastion"):
+            fact_panel.record(first, status, [other])
+            result = events[-1][2]
+            assert result["panel_called"] and result["comparisons"] == events[-2][2]["comparisons"]
+            assert result["decision"] == ("accepted" if status == config.ST_VERIFIED else "rejected")
+            assert result["state"] == ("conflict" if status == config.ST_VERIFIED else "rejected")
 
 
 @pytest.mark.parametrize("coefficient,delta", [(0.5, 0.4), (0.0, 0.0)])

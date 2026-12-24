@@ -14,31 +14,40 @@ CREATE DATABASE era_local OWNER era_owner;
 
 Set `ERA_PG_HOST=127.0.0.1`, `ERA_PG_USER=era_owner` and `ERA_PG_DBNAME=era_local` in the owner environment. In PowerShell use `$env:ERA_PG_HOST = "127.0.0.1"` and repeat for the other variables. In Bash use `export ERA_PG_HOST=127.0.0.1` and repeat. Supply `ERA_PG_PASSWORD` through your secret manager. Keep these variables available for installation, diagnostics and later sessions. The defaults are port 5432 and `ERA_PG_SSLMODE=require`. For a local-only test database without TLS on loopback, set `ERA_PG_SSLMODE=disable` in that shell only.
 
+## Get the kit
+
+The Era 0.1.2 release candidate `era-0.1.2.zip` includes dependencies for **Windows x64 only**. In PowerShell, run `Get-FileHash .\era-0.1.2.zip -Algorithm SHA256` and compare the result with the checksum supplied for this archive. Extract it into an empty directory and [install the kit](#install-an-offline-distribution).
+
 ## Build from source
+
+Git and **Code → Download ZIP** provide source files. The commands below build a universal kit that also supports macOS on Apple Silicon and Linux x86-64. Keep it separate from the Windows candidate because the two archives have the same name. The [release guide](release.md) covers builds for a single platform.
 
 Start at the source root containing `tools/release/build.py` with network access and a new output directory. In PowerShell run `py -3.12 -m venv ..\era-build`, then `..\era-build\Scripts\Activate.ps1`. On Linux or macOS run `python3.12 -m venv ../era-build`, then `. ../era-build/bin/activate`.
 
 ```sh
 python -m pip install -r requirements/dev.txt .
 python tools/release/build.py --out ../era-builds/dist --cache ../era-builds/cache/universal
-python tools/release/compare.py ../era-builds/dist/era-0.1.1
-cd ../era-builds/dist/era-0.1.1
+python tools/release/compare.py ../era-builds/dist/era-0.1.2
+cd ../era-builds/dist/era-0.1.2
 ```
 
-Check that the comparison reports no problems. Continue with [Install a new owner](../../README.md#install-a-new-owner) in this directory. If installation fails, address the first error and reuse the paths only if both are absent.
+Check that the comparison reports no problems. Continue with [installation](#install-an-offline-distribution) in this directory. If installation fails, address the first error and reuse the paths only if both are absent.
 
 ## Install an offline distribution
 
-Prepare PostgreSQL 16 separately. Give the owner a database role allowed to create schemas. Set `ERA_PG_HOST`, `ERA_PG_DBNAME`, `ERA_PG_USER` and `ERA_PG_PASSWORD` in the owner process through a secret manager. The default port is 5432 and the default SSL mode is `require`. The offline check connects to that database. Authorize the Codex CLI for the example below. See [platform requirements and experimental targets](platforms.md).
+Prepare PostgreSQL 16 as [described above](#prepare-postgresql). The owner needs a database role allowed to create schemas. The installer’s `--check` verifies the kit and host. Installation and `doctor --offline` also require the database. See [platform requirements and experimental targets](platforms.md).
 
-Unpack the distribution and use Python 3.12. One archive serves Windows x64, macOS on Apple Silicon and Linux x86-64 (including ML Space); it includes the Era wheel and the runtime dependencies for every supported platform. A platform-only archive is built with `--platform` and contains one platform's wheels; see [release](release.md). The following example uses Windows PowerShell. On macOS, Linux or ML Space run the same `install.py` with `python3.12` and POSIX paths; see [platforms](platforms.md) and the Russian [installation guide](../ru/INSTALL.md).
+Use the directory containing `BUNDLE_CONTENTS.json`. The example uses Windows PowerShell. On macOS or Linux use `python3.12` and POSIX paths with a compatible kit. See the [Russian installation guide](../ru/INSTALL.md).
 
 ```powershell
+py -3.12 -B install.py --check
 py -3.12 -B install.py --venv C:\Era\venv --data-root C:\Era\memory --namespace team --backend codex
 C:\Era\venv\Scripts\era-terminal.exe doctor --offline --config C:\Era\memory\owner-session.json
 ```
 
 Choose two new directories outside the distribution. Supply your own paths in both commands. The offline check verifies the installation. Model-backed work also requires a configured model login or provider. For Codex, install the skill into the desired project using `python -B skills/era/scripts/install_skill.py --project <absolute-project-directory>`. Start a new chat in that project and ask the Era skill to connect it to your installation.
+
+The installer creates a **Bastion** owner. To change the [memory mode](../../README.md#era-modes), finish open tasks and stop the process holding the owner profile. For example, run `C:\Era\venv\Scripts\era-terminal.exe switch-memory-mode --config C:\Era\memory\owner-session.json --memory-mode solo`. To create a profile with a particular mode in an already installed environment, `era-terminal setup` accepts `--memory-mode` and `--model-backend`. The installer uses `--backend`.
 
 ## Scripted installation
 

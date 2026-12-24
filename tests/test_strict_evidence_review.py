@@ -7,6 +7,7 @@ import pytest
 
 from era.core.decision_policy import decision_mode, is_strict
 from era.core.evidence_policy import minimum_evidence
+from era.experience import memory
 from era.hosts import fact_review
 from era.hosts.network_owner import RequestError
 from tests import test_network_fact_attribution as prior
@@ -15,17 +16,17 @@ profile = prior.profile
 
 
 def test_decision_is_owner_local():
-    assert not is_strict()
+    assert is_strict()
     with pytest.raises(ValueError), decision_mode("other"):
         pass
-    with decision_mode("strict"):
-        assert is_strict()
-        with decision_mode("soft"):
-            assert not is_strict()
+    with decision_mode("soft"):
+        assert not is_strict()
+        with decision_mode("bastion"):
+            assert is_strict()
         with ThreadPoolExecutor(1) as pool:
-            assert not pool.submit(is_strict).result()
-        assert is_strict()
-    assert not is_strict()
+            assert pool.submit(is_strict).result()
+        assert not is_strict()
+    assert is_strict()
 
 
 def _vote(decision, comparison, quote=""):
@@ -66,10 +67,13 @@ def test_final_fa_cannot_fabricate_or_skip_proof(monkeypatch, vote, expected):
         return vote
 
     monkeypatch.setattr(fact_review, "_call", call)
-    assert fact_review.check(None, "k", task, "id", cards, "", "")["decision"] == "missing"
+    with decision_mode("soft"):
+        assert fact_review.check(None, "k", task, "id", cards, "", "")["decision"] == "missing"
     assert calls == ["verifier", "fa"]
-    with decision_mode("strict"):
+    calls.clear()
+    with decision_mode("bastion"):
         assert fact_review.check(None, "k", task, "id", cards, "", "")["decision"] == expected
+    assert calls == ["verifier", "fa"]
 
 
 @pytest.mark.parametrize("denial", [dict(decision="restriction", issue="source", quote="Orion"), {}, dict(decision="supported", issue="none", quote="Oslo")])
@@ -113,8 +117,13 @@ def test_scoped_real_network_semantic_denial_clarification_and_replay(profile, m
         return _vote("supported", "equivalent", "Lima")
 
     monkeypatch.setattr(fact_review, "_call", judge)
-    assert not prior.lab._open(net, "soft", prior._QUERY)[3].get("advisories") and not calls
-    with decision_mode("strict"):
+    with decision_mode("soft"):
+        locked = prior.lab._open(net, "legacy", prior._QUERY)[3]
+        assert not locked.get("advisories") and "Lima" not in str(locked)
+        assert locked["clarification"]["field"] == "intent"
+        assert [role for role, _ in calls] == ["verifier", "fa", "fa"]
+    calls.clear()
+    with decision_mode("bastion"):
         with minimum_evidence("confirmed"):
             assert not prior.lab._open(net, "evidence", prior._QUERY)[3].get("advisories") and not calls
         scope, _, query, d = prior.lab._open(net, "strict", prior._QUERY)
@@ -126,6 +135,9 @@ def test_scoped_real_network_semantic_denial_clarification_and_replay(profile, m
         assert net.dispatch("client", query) == reply and len(calls) == 5
         with pytest.raises(RequestError):
             net.dispatch("client", dict(req, answer="Other answer"))
+    with decision_mode("soft"):
+        assert net.dispatch("client", query) == net.dispatch("client", req) == reply and len(calls) == 5
+    memory.revoke(aid, "Recalled by the original owner")
     assert not net.dispatch("client", query).get("advisories")
     with pytest.raises(RequestError):
         net.dispatch("client", req)

@@ -5,9 +5,17 @@ from types import SimpleNamespace
 
 import pytest
 
+from era.core.decision_policy import decision_mode
 from era.experience import experience_intake as intake
 from era.hosts import experience_dialogue as dialogue
-from tests.test_interview_constraints import interview as interview, verdict
+from tests.test_interview_constraints import final_verdict, interview as interview, verdict
+
+
+@pytest.fixture
+def legacy_soft():
+    """Only legacy callers keep field-level objections open after a worker reply."""
+    with decision_mode("soft"):
+        yield
 
 
 def _prior(review, args):
@@ -40,7 +48,7 @@ def test_same_basis_one_question_all_fields_but_separate_items(request):
 @pytest.mark.parametrize("reason", ["unclear", "negative"])
 def test_unchanged_reply_cannot_resample_or_publish(request, reason):
     task, args, replies, calls = request.getfixturevalue("interview")
-    replies.extend([verdict({"check": reason}), verdict({})])
+    replies.extend([verdict({"check": reason}), final_verdict("accept")])
     first = intake.review(task, **args)
     history = [_prior(first, args)]
     second = intake.review(task, **args, previous=history)
@@ -56,12 +64,15 @@ def test_unchanged_reply_cannot_resample_or_publish(request, reason):
     args["journal"] += " Compared both sums against a separate copy."
     done = intake.review(task, **args, previous=history)
     assert done["state"] == "ready" and done["round"] == 3 and calls[-1]["previous"] == history
+    assert done["final_decisions"] == [dict(item=0, decision="accept", reason="observed")]
+    assert not replies and len(calls) == 2
     history[-1]["unresolved"].clear()
     with pytest.raises(ValueError, match="experience_history_mismatch"):
         intake.review(task, **args, previous=history)
 
 
-def test_partial_answer_repeated_prompt_withheld_but_new_gap_asked(request):
+@pytest.mark.usefixtures("legacy_soft")
+def test_legacy_partial_answer_repeated_prompt_withheld_but_new_gap_asked(request):
     task, args, replies, calls = request.getfixturevalue("interview")
     new = verdict({"check": "unclear", "limits": "unsupported"})
     new["items"][0]["check"]["question"] = "CLARIFY   this check ?"
@@ -85,7 +96,8 @@ def test_partial_answer_repeated_prompt_withheld_but_new_gap_asked(request):
     assert done["state"] == "ready" and calls[-1]["previous"] == history and "unresolved" not in done
 
 
-def test_new_specific_question_on_partly_answered_field(request):
+@pytest.mark.usefixtures("legacy_soft")
+def test_legacy_new_specific_question_on_partly_answered_field(request):
     task, args, replies, _ = request.getfixturevalue("interview")
     amend = verdict({"check": "unclear"})
     followup = "Which independent source validates that sum?"
@@ -98,7 +110,8 @@ def test_new_specific_question_on_partly_answered_field(request):
     assert second["questions"] == [dict(item=0, field="check", reason="unclear", question=followup)]
 
 
-def test_changing_only_a_sibling_cannot_waive_the_original_gap_after_reorder(request):
+@pytest.mark.usefixtures("legacy_soft")
+def test_legacy_changing_only_a_sibling_cannot_waive_the_original_gap_after_reorder(request):
     task, args, replies, _ = request.getfixturevalue("interview")
     items = args["positive_experience"]["items"]
     items.append(dict(items[0], goal="Compare balances", action="Read invoice"))
@@ -115,7 +128,8 @@ def test_changing_only_a_sibling_cannot_waive_the_original_gap_after_reorder(req
     assert intake.review(task, **args, previous=history)["state"] == "ready"
 
 
-def test_replacing_item_at_same_position_does_not_hide_new_question(request):
+@pytest.mark.usefixtures("legacy_soft")
+def test_legacy_replacing_item_at_same_position_does_not_hide_new_question(request):
     task, args, replies, _ = request.getfixturevalue("interview")
     items = args["positive_experience"]["items"]
     replies.extend([verdict({"check": "unclear"}), verdict({"check": "unclear"})])
@@ -129,10 +143,64 @@ def test_replacing_item_at_same_position_does_not_hide_new_question(request):
     assert intake.review(task, **args, previous=history)["state"] == "declined"
 
 
-def test_acknowledgement_is_idempotent_and_later_answer_can_resolve(request, monkeypatch):
+@pytest.mark.parametrize(
+    "amendment",
+    [
+        {"check": "Compared two numbers"},
+        {"check": "Confirmed by another sum"},
+        {"action": "Read bills", "goal": "Verify balances", "result": "Bills match"},
+    ],
+    ids=["partial", "new-gap", "replacement"],
+)
+def test_bastion_changed_reply_gets_final_fa_review(request, amendment):
+    task, args, replies, calls = request.getfixturevalue("interview")
+    replies.extend([verdict({"check": "unclear"}), final_verdict("reject")])
+    with decision_mode("bastion"):
+        first = intake.review(task, **args)
+        history = [_prior(first, args)]
+        args["positive_experience"]["items"][0].update(amendment)
+        done = intake.review(task, **args, previous=history)
+        assert dialogue._result(done, args) == ([], None)
+    assert done["state"] == "rejected" and done["round"] == 2
+    assert done["final_decisions"] == [dict(item=0, decision="reject", reason="unsupported")]
+    assert not done["questions"] and not done.get("unresolved") and not replies
+    assert len(calls) == 2 and calls[-1]["previous"] == history
+    assert calls[-1]["positive_experience"] == args["positive_experience"]
+
+
+def test_bastion_reordered_siblings_are_decided_in_current_order(request):
+    task, args, replies, calls = request.getfixturevalue("interview")
+    items = args["positive_experience"]["items"]
+    items.append(dict(items[0], goal="Compare balances", action="Read invoice"))
+    replies.extend([verdict({"result": "negative"}, {}), final_verdict("accept", "reject")])
+    with decision_mode("bastion"):
+        first = intake.review(task, **args)
+        history = [_prior(first, args)]
+        items.reverse()
+        items[0]["check"] = "Compared both balances"
+        done = intake.review(task, **args, previous=history)
+        candidates, pending = dialogue._result(done, args)
+    assert done["state"] == "ready" and not done["questions"] and not done.get("unresolved")
+    assert done["final_decisions"] == [
+        dict(item=0, decision="accept", reason="observed"),
+        dict(item=1, decision="reject", reason="unsupported"),
+    ]
+    assert len(calls) == 2 and not replies and calls[-1]["previous"] == history
+    assert calls[-1]["positive_experience"]["items"] == items
+    assert pending is None and len(candidates) == 1
+    assert "Read invoice" in candidates[0] and "Read ledger" not in candidates[0]
+
+
+@pytest.mark.parametrize("mode, vote", [("soft", None), ("bastion", "accept"), ("bastion", "reject")])
+def test_acknowledgement_is_idempotent_and_policy_bound(request, monkeypatch, mode, vote):
+    with decision_mode(mode):
+        _acknowledge(request, monkeypatch, vote)
+
+
+def _acknowledge(request, monkeypatch, vote):
     task, args, replies, calls = request.getfixturevalue("interview")
     task.update(state="running", slice="live")
-    replies.extend([verdict({"check": "unclear"}), verdict({})])
+    replies.extend([verdict({"check": "unclear"}), final_verdict(vote) if vote else verdict({})])
     events = []
     service = SimpleNamespace(_stage=lambda oid, payload, run: run(), _event=lambda oid, sid, key, kind, event: events.append(deepcopy(event)))
     owner = SimpleNamespace(_sid=lambda: "s", _is_active=lambda: True, binding=dict(project_id="p"), service=service)
@@ -144,7 +212,21 @@ def test_acknowledgement_is_idempotent_and_later_answer_can_resolve(request, mon
         return dialogue.assess(owner, "k", task, "event", **args, experience_candidates=None, clarification_id=turn)
 
     _, first = submit()
-    _, second = submit(first["clarification_id"])
+    candidates, second = submit(first["clarification_id"])
+    if vote:
+        assert second is None and len(candidates) == int(vote == "accept")
+        assert submit(first["clarification_id"]) == (candidates, None)
+        assert not replies and len(events) == len(calls) == 2
+        reviewed = events[-1]["review"]
+        assert reviewed["no_additional_input"] and not reviewed["questions"]
+        assert reviewed["final_decisions"][0]["decision"] == vote
+        assert calls[-1]["previous"][0]["questions"] == first["questions"] and "final_review" in calls[-1]
+        args["positive_experience"]["items"][0]["check"] = "Another comparison after the terminal decision"
+        with pytest.raises(ValueError, match="experience_clarification_mismatch"):
+            submit(reviewed["review_sha256"])
+        assert len(events) == len(calls) == 2
+        return
+    assert candidates is None
     assert second["round"] == 2 and second["questions"] == [] and second["unresolved"]
     assert submit(first["clarification_id"]) == submit(second["clarification_id"]) == (None, second)
     assert len(events) == 2 and len(calls) == 1 and not any("approved" in event for event in events)

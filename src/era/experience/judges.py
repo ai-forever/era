@@ -7,7 +7,7 @@ from ..storage.judge_records import JudgeRecords
 
 import hashlib
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -231,6 +231,20 @@ def _evidence(harness: str, cand: dict, journal: str, neighbors: list[dict]) -> 
         if cand.get("source_matches"):
             art += "\nSource matches (quoted data only):\n" + json.dumps(cand["source_matches"], ensure_ascii=False)
         art += fact_panel.comparison(cand, neighbors)
+        if not host and cand["body"].startswith("Type: procedure\n"):
+            from .work_order import comparison_evidence
+
+            projection = comparison_evidence(cand["body"], cand.get("source_task_id") or "")
+            if projection:
+                art += (
+                    "\nHost comparisons for this candidate only:\n"
+                    + projection
+                    + "\nThese are observed results, not votes. Check the program, version, domain, "
+                    "scope and evidence independently. The measurements cover only the listed samples. "
+                    "Require concrete support for every claim. If a calculation conflicts with a recorded "
+                    "run, identify the differing operation and values. Agreement on examples alone does "
+                    "not establish general correctness or authorize future use."
+                )
         corpus = [
             {
                 "id": n["id"],
@@ -466,7 +480,13 @@ def comparison_valid(cand: dict, verdicts: list[dict], journal: str) -> bool:
     return bool(verdicts) and _votes_match(candidate, _panel_neighbors(db.judge_records(), candidate), verdicts, journal)
 
 
-def prepare_comparison(cand: dict, journal: str, *, fail_closed: bool = False) -> list[dict]:
+def prepare_comparison(
+    cand: dict,
+    journal: str,
+    *,
+    fail_closed: bool = False,
+    checkpoint_call: Callable[[str, str, str, str, str], dict] | None = None,
+) -> list[dict]:
     """Run the standard panel for a staged card or a report-only duplicate comparison."""
     store = db.judge_records()
     artifact_id = cand["id"]
@@ -484,11 +504,17 @@ def prepare_comparison(cand: dict, journal: str, *, fail_closed: bool = False) -
         model = _judge_model(name)
         revision = _vote_revision(name, cand, neighbors, model, journal_digest)
         try:
-            out = llm.ask_role_json(
-                "judge", "fast", sysprompt, _evidence(name, cand, journal, neighbors), temperature=0.1, model=model, repair_json=not decision_policy.is_strict()
-            )
+            evidence = _evidence(name, cand, journal, neighbors)
+            if checkpoint_call is not None:
+                # A checkpoint only replaces the transport. Replayed raw answers
+                # must pass exactly the same validation as newly obtained votes.
+                if revision is None:
+                    raise ValueError("unbound_judge_revision")
+                out = checkpoint_call(name, revision, sysprompt, evidence, model)
+            else:
+                out = llm.ask_role_json("judge", "fast", sysprompt, evidence, temperature=0.1, model=model, repair_json=not decision_policy.is_strict())
         except Exception as e:  # noqa: BLE001
-            if decision_policy.is_strict():
+            if checkpoint_call is not None or decision_policy.is_strict():
                 # A failed dispatch is neither a third vote nor consent to retry it.
                 raise
             scope = llm.current_scope()

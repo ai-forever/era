@@ -141,8 +141,9 @@ def typify(raw_experience: str, class_key: str, env: str, *, strict_beacon: bool
         if fact:
             from ..core import fact_binding
             from ..core.fact_vocabulary import FACT_VOCABULARY_PROMPT
+            from .fact_address_repair import TYPING_SCOPE
 
-            system += fact_binding.FACT_PROMPT + FACT_VOCABULARY_PROMPT
+            system += fact_binding.FACT_PROMPT + FACT_VOCABULARY_PROMPT + TYPING_SCOPE
             fmt = fact_binding.schema(fmt)
     user = (
         f"Originating environment (context only): {env}\n"
@@ -175,8 +176,11 @@ def typify(raw_experience: str, class_key: str, env: str, *, strict_beacon: bool
         user += "\nKnown references (propose only justified dependencies): " + json.dumps(known_artifacts, ensure_ascii=False)
         if situation is not None:
             user += "\nTyped situation: " + json.dumps(beacon.normalize_situation(situation), ensure_ascii=False)
+    from .work_order import proposed_type
+
     start = len(scope.budget.attempts)
-    out = (
+    declared = proposed_type(raw_experience) if strict_beacon and not fact else None
+    out = declared or (
         llm.ask_role_json("fa", "fast", system, user, repair_json=False, response_format=fmt)
         if strict_beacon
         else llm.ask_role_json("fa", "fast", system, user)
@@ -249,9 +253,39 @@ def typify(raw_experience: str, class_key: str, env: str, *, strict_beacon: bool
                 result["beacon"]["claim"] = fact_binding.issue(raw_experience, out["claim"], result["beacon"])
             except (TypeError, KeyError, ValueError):
                 db.log("типизация.факт", class_key, {"reason": "unbound_fact"})
+            else:
+                result["beacon"] = _repair_fact_address(scope, start, class_key, raw_experience, out["claim"], result["beacon"])
         if any(isinstance(c, str) and c.strip().casefold().startswith(CHANNEL_PREFIX) for c in raw_beacon["address"]["constraints"]):
             raise ValueError("channel_requires_evidence")
     return result
+
+
+def _repair_fact_address(scope: CallContext, start: int, class_key: str, body: str, draft: dict, meta: dict) -> dict:
+    """One optional, settled FA request for a bound fact with unusable routing labels."""
+    from ..core import fact_vocabulary
+    from . import fact_address_repair
+
+    address = meta["address"]
+    pair = address["goal"], address["relation"]
+    issue = fact_vocabulary.address_error(*pair)
+    if not issue or not fact_vocabulary.repairable_pair(*pair):
+        return meta
+    if scope.budget.calls >= scope.max_calls or scope.budget.tokens >= scope.max_tokens or scope.remaining_s() <= 0:
+        return meta
+    proof = _known_typify_response(scope, start)
+    if proof is None:
+        return meta
+    info = {"reason": issue["reason"], "previous_attempt_id": proof["id"], "max_extra_requests": 1}
+    db.log("типизация.факт.запрос", class_key, info)
+    start = len(scope.budget.attempts)
+    with llm.call_scope(max_calls=scope.budget.calls + 1):
+        revised = fact_address_repair.request(meta, body, draft, issue, proof["model"])
+    settled = _known_typify_response(scope, start)
+    if settled is None:
+        raise llm.LLMBudgetError("Fact address repair response accounting is incomplete")
+    db.log("типизация.факт.ответ", class_key, dict(info, attempt_id=settled["id"], accepted=revised is not None))
+    # The ordinary admission guard rejects the original malformed labels.
+    return revised or meta
 
 
 BEACON_TYPING_SYSTEM = (

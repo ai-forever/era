@@ -17,6 +17,7 @@ import time
 import uuid
 
 from era.foundation.runtime_io import digest
+from era.hosts import direct_local
 from era.experience.practice import InvalidApplicationReport
 from era.hosts.session_contracts import MAX_TASK_SECONDS
 from era.hosts.standalone_session import StandaloneSession
@@ -78,6 +79,8 @@ class DesktopBusy(RuntimeError):
 
 def _delivery(owner: StandaloneSession, sid: str, key: str, selected: dict) -> dict:
     visible = {k: v for k, v in selected.items() if k != "selection_trace"}
+    if visible.get("state") in {"clarification_required", "declined", "cancelled"}:
+        return {"status": visible["state"], "slice": visible}
     if visible.get("application_templates"):
         entries = owner.service._practice_journal(sid, key)
         sources = [
@@ -91,7 +94,10 @@ def _delivery(owner: StandaloneSession, sid: str, key: str, selected: dict) -> d
         }
         if not sources:
             visible["application_templates"] = []
-    receipt = owner.service.record_delivery(sid, key, "desktop-prepared:" + digest([sid, key, visible]), visible, level="prepared")
+    if owner.direct is not None and direct_local.local(owner):
+        receipt = direct_local.delivery(owner, sid, key, visible, level="prepared")
+    else:
+        receipt = owner.service.record_delivery(sid, key, "desktop-prepared:" + digest([sid, key, visible]), visible, level="prepared")
     return {"slice": visible, "receipt": receipt}
 
 
@@ -112,6 +118,7 @@ def _busy_detail(owner: StandaloneSession, binding: dict, current: dict, pending
             and not current.get("unresolved_operations")
             and deadline is not None
             and deadline > time.time()
+            and not direct_local.local(owner)
             and owner.service.session_task(binding["session_id"], key).get("pending_observation")
         ):
             return {
@@ -176,7 +183,12 @@ def dispatch(owner: StandaloneSession, args: argparse.Namespace, sid: str, proje
             raise DesktopBusy("finish_or_interrupt_current_task_in_its_codex_chat", detail)
         if not args.text.strip() or not 1 <= args.budget <= 6000:
             raise ValueError("nonempty_task_and_budget_from_1_to_6000_required")
-        prior = owner.service.db.execute("SELECT state FROM tasks WHERE session_id=? AND task_key=?", (sid, args.task_key)).fetchone()
+        if owner.direct is not None and direct_local.local(owner):
+            prior = owner.service.db.execute(
+                "SELECT state FROM fa_tasks WHERE lane=? AND sid=? AND task_key=?", (owner.direct.lane, sid, args.task_key)
+            ).fetchone()
+        else:
+            prior = owner.service.db.execute("SELECT state FROM tasks WHERE session_id=? AND task_key=?", (sid, args.task_key)).fetchone()
         if prior and prior[0] != "running":
             raise ValueError("use_new_task_key_for_finished_task")
         owner.start(sid, project_id, project_path, client="codex-desktop-skill", build="desktop-skill-v1", capabilities=["era-standalone-v1"])
@@ -186,7 +198,10 @@ def dispatch(owner: StandaloneSession, args: argparse.Namespace, sid: str, proje
         ).fetchone()
         deadline = row[0] if row else time.time() + MAX_TASK_SECONDS
         try:
-            opened = owner.open_task(args.task_key, args.text, deadline=deadline)
+            if owner.direct is not None and direct_local.local(owner):
+                opened = owner.open_task(args.task_key, args.text, deadline=deadline, collect_experience=False)
+            else:
+                opened = owner.open_task(args.task_key, args.text, deadline=deadline)
         except Exception:
             # A definitely unsent admission has no active task to finish. Free
             # this desktop binding, retaining the request and its failure record.
@@ -202,7 +217,7 @@ def dispatch(owner: StandaloneSession, args: argparse.Namespace, sid: str, proje
         selected = owner.query(args.task_key, budget=args.budget)
         # A fresh installation can still assemble a task-specific worker brief
         # before it has any stored experience to retrieve.
-        passport = opened["passport"]
+        passport = {} if direct_local.local(owner) else opened["passport"]
         if not isinstance(passport, dict):
             raise ValueError("invalid_task_passport")
         return {
@@ -226,7 +241,7 @@ def dispatch(owner: StandaloneSession, args: argparse.Namespace, sid: str, proje
             entry = json.loads(saved[0])
             if entry["report_sha256"] != digest(_report(args.report_file)):
                 raise ValueError("task_result_already_recorded")
-            if own_binding and current["status"] != "OFF" and not pending and tasks.get(args.task_key) == "experience_staged":
+            if own_binding and current["status"] != "OFF" and not pending and (direct_local.local(owner) or tasks.get(args.task_key) == "experience_staged"):
                 owner.close()
             response = entry["response"]
             if "publication_receipt" not in response and response.get("publication") == "not_requested":
@@ -238,8 +253,21 @@ def dispatch(owner: StandaloneSession, args: argparse.Namespace, sid: str, proje
         raise ValueError("task_must_be_closed_in_its_own_codex_chat")
     if args.task_key not in tasks:
         raise ValueError("unknown_desktop_task_key")
+    if args.action == "answer-clarification":
+        if tasks[args.task_key] != "running" or current["status"] == "OFF":
+            raise ValueError("desktop_task_is_not_running")
+        selected = owner.answer_clarification(args.task_key, clarification_id=args.clarification_id, answer=args.answer)
+        return {
+            **identity,
+            "task_key": args.task_key,
+            "status": "slice_updated",
+            **_delivery(owner, sid, args.task_key, selected),
+            **owner.model_call_summary(args.task_key),
+        }
     if args.action == "retry-encoding":
         selected = owner.retry_encoding(args.task_key, recovery_id=args.recovery_id)
+        if selected.get("state") in {"clarification_required", "declined", "cancelled"}:
+            return {**identity, "task_key": args.task_key, **_delivery(owner, sid, args.task_key, selected)}
         recovery = selected["encoding_recovery"]
         if not isinstance(recovery, dict):
             raise RuntimeError("invalid_encoding_recovery_receipt")
@@ -297,13 +325,26 @@ def dispatch(owner: StandaloneSession, args: argparse.Namespace, sid: str, proje
             **owner.model_call_summary(args.task_key),
         }
     if args.action == "interrupt":
-        if tasks[args.task_key] not in {"running", "recovery_required", "failed"}:
+        if tasks[args.task_key] not in {"running", "recovery_required", "failed", "expired"}:
             raise ValueError("desktop_task_is_not_running")
         receipt = owner.interrupt_task(args.task_key, "desktop_worker_interrupted")
         owner.close()
         return {**identity, "task_key": args.task_key, "status": "interrupted", "receipt": receipt}
     if current["status"] == "OFF" or tasks[args.task_key] not in {"running", "experience_staged"}:
         raise ValueError("desktop_task_is_not_running")
+    from contextlib import nullcontext
+
+    # For FA-only tasks the report closes the task. Save the replay receipt in
+    # the same transaction so a transient failure leaves the task retryable.
+    with owner.service.journal.transaction() if direct_local.local(owner) else nullcontext():
+        response = _finish(owner, args, identity, sid)
+    if response["status"] == "report_recorded":
+        owner.close()
+    return response
+
+
+def _finish(owner: StandaloneSession, args: argparse.Namespace, identity: dict, sid: str) -> dict:
+    finish_id = "desktop-finish:" + digest([sid, identity["project_id"], args.task_key])
     report = _report(args.report_file)
     result = dict(owner.submit_report(args.task_key, publish=False, **report))
     if result.get("state") == "clarification_required":
@@ -321,7 +362,6 @@ def dispatch(owner: StandaloneSession, args: argparse.Namespace, sid: str, proje
         **calls,
     }
     owner.service.record_desktop_finish(finish_id, sid, args.task_key, digest(report), response)
-    owner.close()
     return response
 
 
@@ -338,6 +378,10 @@ def main(argv: list[str] | None = None) -> int:
     retry = sub.add_parser("retry-encoding", help="Retry a confirmed situation encoding failure within the same task")
     retry.add_argument("--task-key", required=True)
     retry.add_argument("--recovery-id", required=True, help="Reuse this ID to retrieve the same attempt")
+    answer = sub.add_parser("answer-clarification", help="Reply to the pending FA read question")
+    answer.add_argument("--task-key", required=True)
+    answer.add_argument("--clarification-id", required=True)
+    answer.add_argument("--answer", required=True, help="Provide new context or unknown to request a final decision")
     clarify = sub.add_parser("clarify", help="Choose the intended scope from the current slice's alternatives")
     clarify.add_argument("--task-key", required=True)
     clarify.add_argument("--clarification-id", required=True)

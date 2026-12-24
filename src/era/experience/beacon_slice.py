@@ -12,6 +12,7 @@ from ..storage import database as db
 from . import settings, weights
 from .beacon import batch_action_allowed, evaluate_condition, normalize_situation, validate_metadata
 from ..core.batch_policy import applicable_facts, BATCH_KEYS
+from . import address_search
 from .beacon_addressing import _missing_only, _task_addresses, _worker_guidance
 
 
@@ -121,7 +122,7 @@ def slice_for(
     capture_ranking: dict | None = None,
 ) -> list[dict]:
     """Return complete dependency bundles; refusals remain in the durable trace."""
-    with db.atomic():
+    with db.atomic(), address_search.pinned(situation, ranking_snapshot):
         return _slice_for(
             class_key,
             situation=situation,
@@ -287,6 +288,7 @@ def _slice_for(
         not roots
         and query
         and situation["allow_fallback"]
+        and not address_search.active(situation)
         and initial_state != "ambiguous"
         and not pending_exact
         # A conflicting or unknown fact at an exact address is not a request
@@ -346,6 +348,8 @@ def _slice_for(
         edges = [(r["src"], r["dst"]) for r in links if r["rel"] not in {"supersedes", "conflicts", "incompatible", "unresolved_conflict"}]
         coefficients = {name: settings.get(name) for name in ("W_FLOOR", "W_AUTHOR", "W_UTILITY", "W_STRUCT")}
         if capture_ranking is not None:
+            if address_search.active(situation):
+                capture_ranking["search_version"] = address_search.VERSION
             capture_ranking.update(
                 history=sorted(history),
                 edges=[list(pair) for pair in edges],

@@ -292,13 +292,15 @@ def main(argv: list[str] | None = None) -> int:
             normalized = normalize_model_configuration(options)
             if not normalized["role_models"].get("worker"):
                 raise ValueError("standalone_worker_model_required")
-            result = setup_session(args.data_root, args.namespace, dict(normalized))
-        elif args.command in {"hold-publication", "release-expired-desktop"}:
+            result = setup_session(args.data_root, args.namespace, dict(normalized), memory_mode=args.memory_mode)
+        elif args.command in {"hold-publication", "release-expired-desktop", "switch-memory-mode"}:
             from .standalone_session import StandaloneSession
 
             with StandaloneSession(args.config) as owner:
                 try:
-                    if args.command == "release-expired-desktop":
+                    if args.command == "switch-memory-mode":
+                        result = owner.switch_memory_mode(args.memory_mode)
+                    elif args.command == "release-expired-desktop":
                         from era.hosts.desktop_expiry import recover
 
                         result = recover(owner, args.session_id, args.task_key, args.owner_key_file)

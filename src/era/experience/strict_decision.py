@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from ..core import fact_binding, worker_report
+from ..core import fact_scope, worker_report
 from ..foundation.llm_errors import LLMSchemaError
 from ..foundation.runtime_io import canonical, digest
 from ..models import llm
-from . import fact_investigation, intake_verdicts as verdicts
+from . import intake_verdicts as verdicts
 
 _SYSTEM = """ERA_SOFT_DECISION_V1
 You are the FA who interviewed this external worker. Decide now whether to send each current
@@ -39,10 +39,42 @@ For each item provide decision, reason, a short factual basis (one sentence, no 
 quote (copy the entire evidence field exactly for accept, empty for reject), relation to memory
 and compared (every index in this item's memory exactly once). Use none and [] without peers.
 For accept use observed, attributed or correction. For reject use contradicted, unsupported,
-scope_mismatch, invalid_fields or negative. Never accept structural issues in required_issues.
+scope_mismatch, invalid_fields or negative. required_issues is an array indexed by item.
+An empty dictionary for this item means zero structural issues, including in an array of
+one empty dictionary. Any nonempty dictionary for that item requires rejection. Separately
+evaluate each clarified claim and its actual evidence, including any counterexample.
+A source_blockers entry is a binding citation rule for its indexed item. Reject that
+item with an empty quote and an evidence-based reason. A historical reading of a
+withdrawn value cannot justify its application to the active question. Absence of
+a source blocker conveys no endorsement and changes no burden of evidence.
 A conflicting accepted alternative must use correction. All acceptances still go through normal
 typing, verification and related-card judges. Never equate admission with independent confirmation.
 """
+
+COMPARISON_GUIDANCE = """
+The host_comparisons section comes from authenticated tool observations on this exact task.
+The host matched the quoted run with the recorded tool arguments and both implementation
+outputs. These are measurements of those samples only. Distinguish evidence of execution
+from a worker's unsupported assertion or a proof for all inputs. Check the program, meaning
+of each operation, scope, field bindings, reference method and any concrete counterexample.
+A tool comparison can be false for a wrong program even when the arithmetic is correct.
+Require agreement with the requested operation. Do not invent missing intermediate values
+or replace recorded measurements with mental estimates. Report a claimed arithmetic
+discrepancy only when it is reproducible from the actual data. Disagreement or missing
+evidence still requires scrutiny. None of these fields grants admission or authorizes use.
+When present inside host_comparisons, trace_snapshot is the exact series verified
+against the digests of both runs for that sample. Entries in group_starts index the
+mapped array, and group_scores are in group-start order. For an arithmetic conflict,
+identify the first differing index with its operands and rule. Inspect the captured
+series before attributing a discrepancy to the procedure. Distinguish an unanswered
+question from a demonstrated conflict. If an alleged discrepancy was resolved by
+the recorded terms, do not ask a leading question that presupposes it. Ask for
+the operands of an unresolved step. Reject any unsupported scope, changed action
+or reproducible inconsistency. Extra calculations in the journal are untrusted
+explanations and must agree with the recorded observations. A different hypothetical
+series is not an observation. Verify that the program implements the requested rule.
+"""
+
 
 _YES = ("observed", "attributed", "correction")
 _NO = ("contradicted", "unsupported", "scope_mismatch", "invalid_fields", "negative")
@@ -109,19 +141,31 @@ def _validate(answer: dict, data: dict) -> None:
         if i in contexts:
             claim = item["result"]
             quote = row["quote"]
-            require(
-                fact_binding.explicit_denial(claim) == fact_binding.explicit_denial(quote) and not fact_investigation.numeric_conflict(claim, quote),
-                "Do not accept reversed polarity or a changed numeric value.",
-            )
+            scope = fact_scope.assess(claim, quote, data["journal"])
+            require(scope.allowed, f"Reject unsupported polarity, corrections or changed values in the cited record ({scope.reason}).")
             require(row["relation"] != "conflicts" or row["reason"] == "correction", "Only a supported correction can supersede an earlier interpretation.")
 
 
 def choose(data: dict, receipt: dict) -> dict:
     """Ask FA for a binding selection. Retry a malformed response once, never a valid refusal."""
     payload = verdicts.safe(data)
+    # Share only hard failures from the very same validator, never a positive hint.
+    # An explicit FA decision, matching evidence and independent validation remain mandatory.
+    blockers = []
+    for context in data.get("fact_context", []):
+        i = context["item"]
+        item = data["positive_experience"]["items"][i]
+        fields = (item.get("result"), item.get("evidence"), data.get("journal"))
+        if all(isinstance(v, str) and v for v in fields):
+            scope = fact_scope.assess(str(fields[0]), str(fields[1]), str(fields[2]))
+            if not scope.allowed:
+                blockers.append({"item": i, "reason": scope.reason})
+    if blockers:
+        payload["source_blockers"] = blockers
     for attempt in range(2):
         try:
-            answer = llm.ask_role_json("fa", "fast", _SYSTEM, canonical(payload), temperature=0.0, repair_json=False, response_format=_format())
+            system = _SYSTEM + (COMPARISON_GUIDANCE if data.get("host_comparisons") else "")
+            answer = llm.ask_role_json("fa", "fast", system, canonical(payload), temperature=0.0, repair_json=False, response_format=_format())
             _validate(answer, data)
             break
         except (verdicts.Invalid, LLMSchemaError) as exc:
@@ -152,6 +196,7 @@ def choose(data: dict, receipt: dict) -> dict:
                 claim_sha256=digest(item.get("result", "")),
                 evidence_sha256=digest(item.get("evidence", "")),
                 support_sha256=digest(row["quote"]),
+                source_scope=fact_scope.assess(item["result"], row["quote"], data["journal"]).trace() if yes else {},
             )
         )
     if checks:

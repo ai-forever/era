@@ -6,7 +6,7 @@ import json
 import re
 from collections import Counter
 
-from ..core import fact_binding
+from ..core import fact_binding, fact_scope
 from ..foundation.runtime_io import digest
 from . import fact_investigation as investigation
 from .intake_verdicts import require
@@ -18,6 +18,17 @@ An observation of a report with explicit uncertainty can support only a provisio
 For this use, compare the account with the proposed statement. Ask whether the report could
 be misquoted, missing conditions, misattributed, out of date or contradicted. For an assertion
 of verified occurrence assess the occurrence itself. Do not mix the two standards.
+Determine the proposition from the original task and the complete item together. When an
+inquiry asks what a particular record reports and the author explicitly limits the result
+to that account, its statement is the content attributed to the record. Check the actual
+subject, value and every qualification against the entire available record. Identify a
+specific observation beyond a repeated assertion that distinguishes the strongest rival
+reading. A checkable cross-reference, ordering or recorded comparison inside one source
+may help discriminate interpretations. It is not independent confirmation. A comparison
+limited to that record cannot warrant completeness of an external collection. Require
+external support if the claim or the task extends beyond the source. Never infer that a
+quoted assertion is credible from attribution alone. Withhold on an unresolved contradiction,
+missing scope, untraceable conclusion or unsupported change to the original task.
 Return fact_checks in fact_context order. Include item, assessment, relation, compared, support,
 question and findings. Use the complete findings format on every row. Do not output reasoning.
 
@@ -280,9 +291,8 @@ def assess(
         supported = bool(isinstance(evidence, str) and support.strip() and support == evidence and isinstance(claim, str))
         if row["assessment"] in ("reported", "corroborated"):
             require(supported, "Copy the complete evidence field exactly for a supported report or mark insufficient.")
-        mismatch = bool(
-            supported and (fact_binding.explicit_denial(support) != fact_binding.explicit_denial(claim) or investigation.numeric_conflict(claim, support))
-        )
+        scope = fact_scope.assess(claim, support, journal or support) if supported else None
+        mismatch = scope is not None and not scope.allowed
         siblings = tuple(c["evidence"] for n, c in enumerate(items) if n != i and isinstance(c.get("evidence"), str))
         findings = investigation.finding(row, ctx, item, journal, siblings=siblings)
         # A journal of attributed records needs an explicit link to the
@@ -313,7 +323,7 @@ def assess(
         if need or prompt.strip():
             message = prompt.strip() or (q["question"] if q else "")
             require(
-                bool(message) or conflict or bool(findings) or no_additional_input or (unbound and not prior),
+                bool(message) or conflict or mismatch or bool(findings) or no_additional_input or (unbound and not prior),
                 "Ask a specific question for the missing evidence, discrepancy or duplicate source in fact_checks.question.",
             )
             # A missing investigative question may be elicited separately after schema validation.
@@ -347,6 +357,7 @@ def assess(
             dict(
                 item=i,
                 confidence=confidence,
+                source_scope=scope.trace() if scope else {},
                 findings=findings,
                 verified_origins=ctx["verified_origins"],
                 origin_bindings=ctx["origin_bindings"],

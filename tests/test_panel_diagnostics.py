@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
+from era.core.decision_policy import decision_mode
 from era.experience import judges, memory_mutations
 from era.foundation import config
 from era.foundation.runtime_io import digest
@@ -25,19 +26,29 @@ def _contract():
     }
 
 
-def test_panel_private_evidence_and_durable_diagnostics(cluster):
+def _candidate():
     db.ensure_author("author", "Author", "agent")
     meta = _contract()
     aid = memory_mutations.create_artifact("skill", "topic", "env", "Title", "Private content", "Rows", "author", config.ST_NEW, beacon=meta)
+    return aid, meta
+
+
+@pytest.mark.parametrize("mode", ["soft", "bastion"], ids=["legacy-soft", "bastion"])
+def test_panel_private_evidence_and_durable_diagnostics(cluster, mode):
+    aid, meta = _candidate()
     responses = [
         {"verdict": "отклонить", "reason_code": "unsupported_scope", "reason": "Private reason"},
         {"verdict": "принять", "reason_code": "supported", "role": "context"},
         {"verdict": "принять", "reason": "Private reason"},
     ]
-    with patch.object(judges.llm, "ask_role_json", side_effect=responses) as ask:
+    if mode == "bastion":
+        # A vote needs a reason. The diagnostic code stays optional on the third vote.
+        responses[1]["reason"] = "Private practical assessment"
+    with decision_mode(mode), patch.object(judges.llm, "ask_role_json", side_effect=responses) as ask:
         votes = judges.prepare_panel(aid, journal="Private journal")
         for request, vote in zip(ask.call_args_list, votes, strict=True):
             assert "reason_code" in request.args[2]
+            assert request.kwargs["repair_json"] is (mode == "soft")
             assert ("Private journal" in request.args[3]) == (vote["judge"] == "practical")
         result = judges.apply_panel(aid, votes)
         assert result["votes_accept"] == 2 and result["status"] == config.ST_VERIFIED
@@ -45,6 +56,12 @@ def test_panel_private_evidence_and_durable_diagnostics(cluster):
         assert replay["replayed"] and ask.call_count == 3
     receipt = json.loads(db.judge_records().verdict_pair(aid)[0]["detail"])
     assert receipt["вердикты"] == votes == replay["verdicts"]
+    if mode == "bastion":
+        assert receipt["decision_mode"] == "strict"
+        assert all(v["decision_mode"] == "strict" and v["reason"].strip() for v in votes)
+    else:
+        assert "decision_mode" not in receipt and not any("decision_mode" in v for v in votes)
+        assert votes[1]["reason"] == ""
     safe = [v["diagnostic"] for v in votes]
     assert [v["role"] for v in safe] == ["strict", "practical", "context"]
     assert [v["reason_code"] for v in safe] == ["unsupported_scope", "supported", "unclassified"]
@@ -53,6 +70,22 @@ def test_panel_private_evidence_and_durable_diagnostics(cluster):
         assert vote["version"] == 1
         assert vote["address_sha256"] == digest(meta["address"])
         assert vote["contract_sha256"] == digest(meta)
+
+
+def test_bastion_unexplained_vote_cannot_create_a_partial_receipt(cluster):
+    aid, _ = _candidate()
+    responses = [
+        {"verdict": "отклонить", "reason_code": "unsupported_scope", "reason": "Private reason"},
+        {"verdict": "принять", "reason_code": "supported", "role": "context"},
+        {"verdict": "принять", "reason": "Private reason"},
+    ]
+    with decision_mode("bastion"), patch.object(judges.llm, "ask_role_json", side_effect=responses) as ask:
+        with pytest.raises(judges.llm.LLMSchemaError, match="binary vote with a reason"):
+            judges.prepare_panel(aid, journal="Private journal")
+        assert ask.call_count == 2 and ask.call_args.kwargs["repair_json"] is False
+    store = db.judge_records()
+    assert store.artifact(aid)["status"] == config.ST_NEW
+    assert not store.recorded_votes(aid) and not store.verdict_pair(aid)
 
 
 @pytest.mark.parametrize("reason_code", ["Private text", {}, ["duplicate"], "supported", None])

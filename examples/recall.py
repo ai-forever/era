@@ -6,8 +6,17 @@ import uuid
 from era.hosts.network import NetworkClient
 
 
+def prepare_read_answer(scope, pending, answer):
+    """Build one task interpretation reply for Bastion or Solo on the same open task."""
+    if pending.get("state") != "clarification_required" or pending.get("phase") != "read":
+        raise ValueError("Expected a reader interview")
+    if not isinstance(answer, str) or not answer.strip() or len(answer) > 4000:
+        raise ValueError("Supply an answer, unknown or decline")
+    return dict(session=scope["session"], task=scope["task"], action="answer_clarification", clarification_id=pending["clarification_id"], answer=answer)
+
+
 def recall(config_path, question, ask=input, *, save=None):
-    """Read one fact. An optional save callback journals each request before sending."""
+    """Read one Bastion fact and handle the separate factual follow-up, if present."""
     client = NetworkClient(config_path)
     scope = {"session": uuid.uuid4().hex, "task": "lookup"}
     request_failed = False

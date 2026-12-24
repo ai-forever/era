@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 from . import fact_binding, fact_lookup
+from .fact_journal import ScopeDecision as ScopeDecision, assess as assess
 
 # Earlier encoders copied a description of the observation into a Boolean reader
 # prerequisite. A statement that restricts a source, an actor or a permission is

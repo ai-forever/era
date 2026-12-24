@@ -5,7 +5,7 @@ description: Set up Era Standalone in Codex and connect the current chat to an o
 
 # Era
 
-Two independent readers check the request. If Era reports `independent_readings_disagree`, do not treat it as empty memory or silently substitute another card. Explain the disputed choice if known and clarify it with the user. Reuse an existing receipt after a lost response. Never replay a model call automatically.
+The owner selects one mode. In Bastion the FA and verifier normally read the task independently. The FA can resolve a disagreement, ask for context or decline. Solo delegates review to the FA alone. Anarchy imports trusted material and searches by relevance. If Era reports `independent_readings_disagree`, do not treat it as empty memory or silently substitute another card. Explain the disputed choice if known and clarify it with the user. Reuse an existing receipt after a lost response. Never replay a model call automatically.
 
 For a new installation or a different provider, use the [setup guide](references/setup.en.md). If the owner supplies an HTTPS client profile, use the [network workflow](references/network.en.md). For an existing local setup, use its installed interpreter, absolute `owner-session.json` path and the current project's working directory. [Русская версия](references/workflow.ru.md)
 

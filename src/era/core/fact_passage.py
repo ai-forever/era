@@ -26,8 +26,13 @@ def _source(header: str) -> bool:
     return isinstance(row, dict) and all(isinstance(row.get(k), str) and row[k].strip() for k in ("source_id", "source_type"))
 
 
-def qualification(journal: str, span: tuple[int, int]) -> str:
-    """Return bounded relevant clauses for internal review only. Never return the whole donor journal."""
+def contains_header(text: str) -> bool:
+    """A quotation must not cross a source boundary."""
+    return any(_source(match[0].strip()) for match in _HEADER.finditer(text))
+
+
+def record_span(journal: str, span: tuple[int, int]) -> tuple[int, int]:
+    """Get the entire cited record. Offsets refer to the unmodified donor journal."""
     start, end = span
     left, right = 0, len(journal)
     for match in _HEADER.finditer(journal):
@@ -38,6 +43,13 @@ def qualification(journal: str, span: tuple[int, int]) -> str:
         elif match.start() >= end:
             right = match.start()
             break
+    return left, right
+
+
+def qualification(journal: str, span: tuple[int, int]) -> str:
+    """Return bounded relevant clauses for internal review only. Never return the whole donor journal."""
+    start, end = span
+    left, right = record_span(journal, span)
     notes = []
     for side, part in (("before", journal[left:start]), ("after", journal[end:right])):
         # Keep the original quote and offsets intact. Newlines do not close a source.

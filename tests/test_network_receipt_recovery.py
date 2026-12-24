@@ -68,6 +68,13 @@ class Local:
                 subquestions=[],
                 requested_sources=[],
             )
+            props = request["response_format"]["json_schema"]["schema"]["properties"]
+            if "question" in props:
+                result["question"] = ""
+            if "basis" in props:
+                result["basis"] = "Read the assigned task and the explicit constraints."
+            if "disposition" in props:
+                result["disposition"] = "read"
         elif "Establish only task parameters" in system:
             self.facts += 1
             q = json.loads(user)

@@ -7,7 +7,7 @@ from contextlib import AbstractContextManager
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Protocol
 
-from ..core import worker_report
+from ..core import decision_policy, worker_report
 from ..experience import experience_intake, worker_context, catalog_experience, host_steps
 from ..foundation.autonomy_journal import cleaned, digest
 from ..models import llm
@@ -147,9 +147,7 @@ def assess(
     scope = digest([event_id, binding, task["borrow_id"], task.get("host_steps_v1")])
     fingerprint = digest([scope, clarification_id, draft] + ([refresh] if refresh else []) + (["no-additional-input-v1"] if no_additional_input else []))
     if no_additional_input:
-        from ..core.decision_policy import is_strict
-
-        if not is_strict() or not prior or refresh or not clarification_id or draft != prior[-1]["draft"] or not raw["items"]:
+        if not decision_policy.is_strict() or not prior or refresh or not clarification_id or draft != prior[-1]["draft"]:
             raise ValueError("invalid_clarification_answer")
     candidates: list[str] | None
     if prior:
@@ -179,16 +177,23 @@ def assess(
         raise ValueError("experience_requires_active_borrow")
     if not lease_active(task):
         raise ExpiredDelivery(task.get("borrow_id", ""))
-    if prior and not refresh and raw["items"] and prior[-1]["draft"] == draft and not prior[-1]["review"]["questions"]:
-        # A receipt without an answer does not consume the one final review.
-        # Once consumed, a fresh clarification ID must not sample FA again.
-        if not no_additional_input or prior[-1]["review"].get("no_additional_input"):
-            return _result(prior[-1]["review"], draft)
+    if prior and not refresh and raw["items"] and prior[-1]["draft"] == draft:
+        # A transport replay has already returned above. An unchanged answer
+        # bound to the latest question carries no new evidence. A fact waiting
+        # for independent origins may be acknowledged once, so an origin can
+        # still arrive after restart. Advancing its ACK must not loop forever.
+        last = prior[-1]
+        if decision_policy.is_strict():
+            origin_ack = len(prior) == 1 and "fact_owner" in last and bool(last["review"].get("fact_checks"))
+            if not origin_ack:
+                no_additional_input = True
+        elif not last["review"]["questions"]:
+            return _result(last["review"], draft)
     previous = [dict(row["review"], previous_experience=row["draft"]["positive_experience"]) for row in prior]
     request = _events(owner, key, "experience_request")
     payload = dict(draft, previous=previous, experience_request=request[0] if request else None)
-    if no_additional_input:
-        if prior[-1]["review"]["state"] != "clarification_required":
+    if no_additional_input and raw["items"]:
+        if prior[-1]["review"]["state"] not in ("clarification_required", "rejected"):
             raise ValueError("invalid_clarification_answer")
         payload["no_additional_input"] = True
     evidence: dict[str, dict] = {}
@@ -205,6 +210,15 @@ def assess(
                 payload["evidence_context"] = evidence
                 if refresh and (set(evidence) != {"0"} or digest(evidence["0"]["origins"]) != refresh or not evidence["0"]["origins"]):
                     raise ValueError("fact_origin_changed")
+    # Only reuse a completed host result that is present in this exact draft.
+    # This additional evidence is outside the worker-controlled input envelope.
+    if "era-trace-comparison-v1" in draft["journal"] and any(i.get("type") == "procedure" for i in raw["items"]):
+        from ..experience.trace_comparison import author_comparisons
+
+        captures = [event for event in _events(owner, key, "host_observation") if event.get("event") == "tool_result" and event.get("output") is not None]
+        comparisons = author_comparisons(captures, draft["journal"], raw["items"])
+        if comparisons:
+            payload["host_comparisons"] = comparisons
     oid = "fa-intake:" + fingerprint
     decision = owner.service._stage(oid, payload, lambda: _run(owner, task, oid, payload, initial=False))
     if decision.get("report_sha256") != digest(draft) or decision.get("context_id") != binding or not owner._is_active() or not lease_active(task):
@@ -252,6 +266,18 @@ def assess(
     if pending is None:
         event["approved"] = digest([outcome, draft["journal"], draft["result"], candidates])
     owner.service._event(oid, sid, key, "experience_review", event)
+    if (
+        pending is None
+        and outcome == "success"
+        and decision["state"] == "ready"
+        and payload.get("host_comparisons")
+        and len(raw["items"]) == 1
+        and candidates
+        and len(candidates) == 1
+    ):
+        from ..experience.work_order import _bind_reviewed_comparisons
+
+        _bind_reviewed_comparisons(task, candidates[0], raw["items"][0], payload["host_comparisons"])
     return candidates, pending
 
 
@@ -288,7 +314,13 @@ def _result(review: dict, draft: dict) -> tuple[list[str] | None, PendingReport 
         publication_dispatched=False,
         admitted=[],
         instructions=instructions
-        + "Preserve only the narrow, verifiable part of each observation. Return the full positive_experience with exactly context_id and items. Place clarification_id at report level only. Append observations only to the original journal. You may leave unresolved items pending or withdraw them by omission. Return items=[] to withdraw all.",
+        + "Preserve only the narrow, verifiable part of each observation. Return the full positive_experience with exactly context_id and items. Place clarification_id at report level only. Append observations only to the original journal. "
+        + (
+            "If no further information is available, repeat the unchanged report with the current clarification_id and clarification_answer='unknown' at report level for a final FA decision. "
+            if decision_policy.is_strict()
+            else ""
+        )
+        + "Return items=[] to withdraw all.",
     )
     if review.get("fact_checks"):
         pending["fact_states"] = states(review)

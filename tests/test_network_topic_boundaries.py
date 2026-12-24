@@ -153,10 +153,12 @@ def exercise(profile, monkeypatch, mode, key, transport=None):
     else:
         answer["positive_experience"]["items"][0]["check"] = reply
         answer["journal"] += "\n" + reply
-    if mode == "soft" and reply == "unknown":
-        with pytest.raises(RequestError):
-            net.dispatch("client", answer)
-        answer = req
+    # Even a legacy caller cannot change the active owner's admission policy.
+    assert net.owner.memory_mode == "bastion"
+    if mode == "soft":
+        with pytest.raises(RequestError, match="unexpected_field"):
+            net.dispatch("client", dict(answer, memory_mode="soft"))
+        assert len(calls) == count
     final = net.dispatch("client", answer)
     count = len(calls)
     net = prior.lab._owner(profile[0])
@@ -191,19 +193,17 @@ def exercise(profile, monkeypatch, mode, key, transport=None):
 
 
 @pytest.mark.parametrize("key", CASES)
-@pytest.mark.parametrize("mode", ["soft", "strict"])
+@pytest.mark.parametrize("mode", ["soft", "bastion"], ids=["legacy-context-cannot-override-owner", "bastion"])
 def test_author_interview(profile, monkeypatch, mode, key):
     with decision_mode(mode):
         row = exercise(profile, monkeypatch, mode, key)
-    expected = dict(a="rejected", b="rejected", c="disputed", d="disputed", e="pending", f="pending", g="published", h="published")
-    if mode == "strict":
-        expected.update(c="rejected", d="rejected", e="rejected", f="rejected")
-        assert row["calls"].count("era_strict_decision_v1") == 1
+    expected = dict(a="rejected", b="rejected", c="rejected", d="rejected", e="rejected", f="rejected", g="published", h="published")
+    assert row["calls"].count("era_strict_decision_v1") == 1
     assert row["state"] == expected[key], row
-    assert row["reviewed"] == (1 if mode == "soft" and row["answer"] == "unknown" else 2)
+    assert row["reviewed"] == 2
     assert bool(row["new"]) == (key in ("g", "h"))
     if row["state"] == "rejected":
-        assert not row["followups"] and row["pending"] == ([] if mode == "strict" else ["rejected"])
+        assert not row["followups"] and row["pending"] == []
     if row["state"] == "published":
         assert "Porto" in row["new"][0] and not row["pending"]
     if key in ("e", "f", "g", "h"):
